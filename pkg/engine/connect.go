@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -211,7 +210,7 @@ func (e *Engine) failWith(rec *podRecord, reason string, err error) {
 	// restart it, so reclaim the directory now instead of leaving it for
 	// the next process's startup sweep.
 	if uid != "" && !e.slots.Holds(uid) {
-		_ = os.RemoveAll(filepath.Join(e.cfg.CacheDir, "pods", uid))
+		e.removePodDir(uid)
 	}
 	e.events.Warn(context.Background(), event.ReasonFailed, guest.SanitizeGuestText(err.Error()))
 }

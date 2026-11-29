@@ -72,6 +72,7 @@ func TestProviderLifecycle(t *testing.T) {
 	cfg.Runtime = types.RuntimeFake
 	cfg.AgentReadyTimeout = 5 * time.Second
 	eng := engine.New(cfg, slots, rtfake.New(), sidecar.None{}, event.Nop{}, "10.0.0.8")
+	joinEngineAfterTempDir(t, eng)
 	p := New(cfg, eng, node.Inventory{Host: node.Host{LogicalCPUs: 8, MemoryBytes: 16 << 30, DiskBytes: 100 << 30}, Cfg: cfg}, event.Nop{})
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "macos", Namespace: "default", UID: k8stypes.UID("u1")},
@@ -154,6 +155,7 @@ func TestCreatePodResolvesConfigMapAndPullSecret(t *testing.T) {
 	cfg.Runtime = types.RuntimeFake
 	cfg.AgentReadyTimeout = 5 * time.Second
 	eng := engine.New(cfg, slots, rtfake.New(), sidecar.None{}, event.Nop{}, "10.0.0.8")
+	joinEngineAfterTempDir(t, eng)
 	p := New(cfg, eng, node.Inventory{Host: node.Host{LogicalCPUs: 8, MemoryBytes: 16 << 30, DiskBytes: 100 << 30}, Cfg: cfg}, event.Nop{})
 	cm := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: "cm", Namespace: "default"},
@@ -245,6 +247,19 @@ func waitPodRunning(t *testing.T, p *Provider, ns, name string) {
 	t.Fatalf("pod never running: %+v", st)
 }
 
+// joinEngineAfterTempDir stops pod goroutines before t.TempDir deletes
+// CacheDir. Call it after assigning t.TempDir. Cleanups run last-in
+// first-out, so Close runs before RemoveAll.
+//
+// Create publishes Running, then the start goroutine writes
+// pods/<uid>/.started-* . macOS RemoveAll returns "directory not empty"
+// when that write recreates an entry under pods/ during cleanup
+// (TestGetStatsSummaryNodeCPUIndependentOfPods).
+func joinEngineAfterTempDir(t *testing.T, eng *engine.Engine) {
+	t.Helper()
+	t.Cleanup(func() { _ = eng.Close() })
+}
+
 func TestGetStatsSummaryUsesGuestMetrics(t *testing.T) {
 	slots, _ := capacity.New(2)
 	cfg := config.Default()
@@ -256,6 +271,7 @@ func TestGetStatsSummaryUsesGuestMetrics(t *testing.T) {
 		return guest.MetricsRes{CPUNanoCores: 123456, MemoryWorkingSet: 999}, nil
 	}
 	eng := engine.New(cfg, slots, rt, sidecar.None{}, event.Nop{}, "10.0.0.8")
+	joinEngineAfterTempDir(t, eng)
 	p := New(cfg, eng, node.Inventory{
 		Host: node.Host{LogicalCPUs: 8, MemoryBytes: 16 << 30, DiskBytes: 100 << 30, MemoryUsedFrac: 0.25},
 		Cfg:  cfg,
@@ -308,6 +324,7 @@ func TestGetStatsSummaryOmitsPodUsageWhenMetricsFail(t *testing.T) {
 		return guest.MetricsRes{}, errors.New("no metrics")
 	}
 	eng := engine.New(cfg, slots, rt, sidecar.None{}, event.Nop{}, "10.0.0.8")
+	joinEngineAfterTempDir(t, eng)
 	p := New(cfg, eng, node.Inventory{
 		Host: node.Host{LogicalCPUs: 8, MemoryBytes: 16 << 30, DiskBytes: 100 << 30, MemoryUsedFrac: 0.25},
 		Cfg:  cfg,
@@ -344,6 +361,7 @@ func TestGetStatsSummaryNodeCPUIndependentOfPods(t *testing.T) {
 		return guest.MetricsRes{CPUNanoCores: 1_000_000_000, MemoryWorkingSet: 1}, nil
 	}
 	eng := engine.New(cfg, slots, rt, sidecar.None{}, event.Nop{}, "10.0.0.8")
+	joinEngineAfterTempDir(t, eng)
 	p := New(cfg, eng, node.Inventory{
 		Host: node.Host{LogicalCPUs: 8, MemoryBytes: 16 << 30, DiskBytes: 100 << 30},
 		Cfg:  cfg,
@@ -396,6 +414,7 @@ func TestGetStatsSummaryWedgeDoesNotBlock(t *testing.T) {
 		return guest.MetricsRes{CPUNanoCores: 7}, nil
 	}
 	eng := engine.New(cfg, slots, rt, sidecar.None{}, event.Nop{}, "10.0.0.8")
+	joinEngineAfterTempDir(t, eng)
 	p := New(cfg, eng, node.Inventory{
 		Host: node.Host{LogicalCPUs: 8, MemoryBytes: 16 << 30, DiskBytes: 100 << 30},
 		Cfg:  cfg,
@@ -514,6 +533,7 @@ func TestGetMetricsResourceReportsPodCPUAndMemory(t *testing.T) {
 		return guest.MetricsRes{CPUNanoCores: 500_000_000, MemoryWorkingSet: 4096}, nil
 	}
 	eng := engine.New(cfg, slots, rt, sidecar.None{}, event.Nop{}, "10.0.0.8")
+	joinEngineAfterTempDir(t, eng)
 	p := New(cfg, eng, node.Inventory{
 		Host: node.Host{LogicalCPUs: 8, MemoryBytes: 16 << 30, DiskBytes: 100 << 30, MemoryUsedFrac: 0.25},
 		Cfg:  cfg,
@@ -576,6 +596,7 @@ func TestGetMetricsResourceUsesAllocationWhenGuestIsSilent(t *testing.T) {
 		return guest.MetricsRes{}, errors.New("no metrics")
 	}
 	eng := engine.New(cfg, slots, rt, sidecar.None{}, event.Nop{}, "10.0.0.8")
+	joinEngineAfterTempDir(t, eng)
 	p := New(cfg, eng, node.Inventory{
 		Host: node.Host{LogicalCPUs: 8, MemoryBytes: 48 << 30, MemoryUsedFrac: 0.5},
 		Cfg:  cfg,

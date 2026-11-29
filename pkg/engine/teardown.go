@@ -320,6 +320,21 @@ func (e *Engine) Drain(ctx context.Context) error {
 
 const defaultGracePeriod = 30 * time.Second
 
+// removePodDir deletes cache/pods/<uid>. It waits out a started-ledger
+// write so that write cannot MkdirAll the directory again after this
+// returns. A version-skew hold still has a live VM on the disk.
+func (e *Engine) removePodDir(uid string) {
+	if e == nil || uid == "" || e.cfg.CacheDir == "" || e.skewHolding(uid) {
+		return
+	}
+	e.podDirMu.Lock()
+	defer e.podDirMu.Unlock()
+	if e.skewHolding(uid) {
+		return
+	}
+	_ = os.RemoveAll(filepath.Join(e.cfg.CacheDir, "pods", uid))
+}
+
 // Delete stops the VM and releases the slot.
 func (e *Engine) Delete(ctx context.Context, namespace, name string, grace int64) error {
 	key := Key(namespace, name)
@@ -361,9 +376,7 @@ func (e *Engine) Delete(ctx context.Context, namespace, name string, grace int64
 	// hold still has a live VM on that disk, so the directory stays until
 	// the supervisor exits.
 	e.snapshotPodCaches(rec)
-	if !e.skewHolding(uid) {
-		_ = os.RemoveAll(filepath.Join(e.cfg.CacheDir, "pods", uid))
-	}
+	e.removePodDir(uid)
 
 	// The watch has returned, so it cannot arm the backoff again. Leaving
 	// the entry would keep a deleted pod's delay for the life of the

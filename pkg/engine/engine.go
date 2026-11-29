@@ -92,6 +92,12 @@ type Engine struct {
 	// those pods together.
 	cacheSnapMu sync.Mutex
 
+	// podDirMu serializes a started-ledger write with removal of
+	// cache/pods/<uid>. Running is published before the write, and the
+	// write MkdirAlls the pod directory. Close stops pods together, so
+	// one pod's write can recreate a directory another pod just removed.
+	podDirMu sync.Mutex
+
 	mu   sync.RWMutex
 	pods map[string]*podRecord
 
