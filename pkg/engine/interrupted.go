@@ -102,6 +102,9 @@ func (e *Engine) insertSettledLocked(pod *corev1.Pod) (reason, message string) {
 		phase = corev1.PodFailed
 		reason = event.ReasonNodeRestarted
 		message = "node restarted while the pod was running; the workload was not started again"
+		if alt, msg, ok := e.hostRebootSettlement(string(cp.UID)); ok {
+			reason, message = alt, msg
+		}
 	} else if phase == corev1.PodFailed {
 		if code, termReason, termMsg := terminatedExit(cp); code != nil {
 			exitCode = code

@@ -151,7 +151,7 @@ func TestGarbageCollectStopsAtLowAndDeletesOldest(t *testing.T) {
 	if _, err := os.Stat(kept); err != nil {
 		t.Fatal(err)
 	}
-	rec := e.events.(*gcRec)
+	rec := installedRecorder(e).(*gcRec)
 	if len(rec.events) != 1 || rec.events[0][0] != event.ReasonImageEvicted {
 		t.Fatalf("events %+v", rec.events)
 	}
@@ -218,7 +218,7 @@ func TestGarbageCollectKeepsPinnedImagesAndReferencedBases(t *testing.T) {
 	if _, err := os.Stat(freeStore); !os.IsNotExist(err) {
 		t.Fatalf("unpinned cache store still present: %v", err)
 	}
-	rec := e.events.(*gcRec)
+	rec := installedRecorder(e).(*gcRec)
 	var sawCache bool
 	for _, ev := range rec.events {
 		if ev[0] == event.ReasonCacheEvicted && ev[1] == "evicted cache default/scratch" {

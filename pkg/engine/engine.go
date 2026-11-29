@@ -205,6 +205,7 @@ func New(cfg config.Config, slots *capacity.Slots, rt runtime.Runtime, sc sideca
 		pods:           map[string]*podRecord{},
 		guestSamples:   newAdoptSamples(adoptSampleLimit),
 	}
+	e.installHostReboot()
 	_ = e.Recover()
 	if cfg.WarmSlots > 0 {
 		e.startWarmPool()

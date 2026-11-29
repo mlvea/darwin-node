@@ -16,11 +16,24 @@ import (
 // live pod is returned running, on a guest fd from this call's
 // AttachChannels. Anything else is stopped and the lease is removed.
 func (r *Runtime) Recover(ctx context.Context, pods []supervisor.PodPresence) ([]runtime.Machine, error) {
+	// A previous host boot has no live VM. Dialing would wait on a
+	// socket that is gone, or on a launchd job that respawned empty.
+	if r.skipDialForHostReboot(ctx) {
+		return nil, nil
+	}
 	n := r.slotCount()
 	var out []runtime.Machine
 	for slot := 0; slot < n; slot++ {
+		if r.slotRebooted(ctx, slot) {
+			_ = supervisor.RemoveLease(r.RunDir, slot)
+			continue
+		}
 		m, err := r.adoptExisting(ctx, slot, pods)
 		if err != nil {
+			if errors.Is(err, supervisor.ErrHostBootChanged) {
+				_ = supervisor.RemoveLease(r.RunDir, slot)
+				continue
+			}
 			r.stopSlot(ctx, slot)
 			continue
 		}

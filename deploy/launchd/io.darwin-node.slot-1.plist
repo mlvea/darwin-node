@@ -2,6 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!--
+		Historical persistent job. Do not install this file.
+		A copy under LaunchAgents or LaunchDaemons is removed when the
+		supervised runtime starts, and the label is booted out.
+		Live per-VM jobs are written under /var/run/darwin-node with
+		KeepAlive false and no RunAtLoad. See docs/host-reboot.md.
+		The node-agent plist is a different file and is not removed.
+	-->
 	<key>Label</key>
 	<string>io.darwin-node.slot-1</string>
 	<!--

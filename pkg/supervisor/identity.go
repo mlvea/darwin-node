@@ -9,6 +9,11 @@ import (
 // and a missing /proc entry, both surface as this error.
 var ErrProcGone = errors.New("process is gone")
 
+// ErrHostBootChanged means a lease's host_boot_id is not this boot.
+// The pid must not be signalled and the supervisor socket must not be
+// dialed: the process, if any, is not the supervisor that owned the VM.
+var ErrHostBootChanged = errors.New("host boot changed")
+
 // ProcessIdentity is the host-boot and OS start-time tuple stored in a
 // lease so a recycled pid is not treated as the supervisor.
 type ProcessIdentity struct {
@@ -53,8 +58,11 @@ func (id ProcessIdentity) Confirm() error {
 	if err != nil {
 		return err
 	}
-	if boot == "" || boot != id.BootID {
+	if boot == "" {
 		return fmt.Errorf("%w: host boot id", ErrFence)
+	}
+	if boot != id.BootID {
+		return fmt.Errorf("%w: %w", ErrFence, ErrHostBootChanged)
 	}
 	start, err := ProcessStart(id.PID)
 	if err != nil {
