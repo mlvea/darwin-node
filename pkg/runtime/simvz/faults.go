@@ -115,6 +115,9 @@ type Options struct {
 	// OrderSeed is the PCG seed for Order "jitter". Zero picks a seed from
 	// the wall clock and keeps it on the runtime so a failure can print it.
 	OrderSeed int64
+	// Profile replays a latency histogram and NSError catalog. Nil keeps
+	// the existing fault plan. See LoadLatencyProfile.
+	Profile *LatencyProfile
 }
 
 func (o Options) maxRunning() int {

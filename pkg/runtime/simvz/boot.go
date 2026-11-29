@@ -35,6 +35,9 @@ func (m *machine) boot(ctx context.Context) error {
 }
 
 func (m *machine) cloneDisk(ctx context.Context) error {
+	if err := m.replayDelay(ctx, PhaseClonefile); err != nil {
+		return err
+	}
 	if m.faults.CloneDelay > 0 {
 		if err := m.clock.Sleep(ctx, m.faults.CloneDelay); err != nil {
 			return err

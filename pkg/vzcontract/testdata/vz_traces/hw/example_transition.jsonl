@@ -1,0 +1,20 @@
+{"kind":"meta","source":"example","note":"synthetic placeholder, not measured on hardware. state_change is StateChangedNotify; completion_handler is the completionHandler. Rejected lines are the Day-1 hypothesis, not a hardware capture."}
+{"kind":"transition","pre_state":"Stopped","action":"start","intermediate":["Starting"],"post_state":"Running","callbacks":[{"kind":"state_change","state":"Starting"},{"kind":"state_change","state":"Running"},{"kind":"completion_handler","err":null}]}
+{"kind":"transition","pre_state":"Running","action":"stop","order":"kvo_before_stop_completion","intermediate":["Stopping"],"post_state":"Stopped","callbacks":[{"kind":"state_change","state":"Stopping"},{"kind":"delegate_guest_did_stop"},{"kind":"state_change","state":"Stopped"},{"kind":"completion_handler","err":null}]}
+{"kind":"transition","pre_state":"Running","action":"stop","order":"stop_completion_before_kvo","intermediate":["Stopping"],"post_state":"Stopped","callbacks":[{"kind":"state_change","state":"Stopping"},{"kind":"delegate_guest_did_stop"},{"kind":"completion_handler","err":null},{"kind":"state_change","state":"Stopped"}]}
+{"kind":"transition","pre_state":"Running","action":"pause","intermediate":["Pausing"],"post_state":"Paused","callbacks":[{"kind":"state_change","state":"Pausing"},{"kind":"state_change","state":"Paused"},{"kind":"completion_handler","err":null}]}
+{"kind":"transition","pre_state":"Paused","action":"resume","intermediate":["Resuming"],"post_state":"Running","callbacks":[{"kind":"state_change","state":"Resuming"},{"kind":"state_change","state":"Running"},{"kind":"completion_handler","err":null}]}
+{"kind":"transition","pre_state":"Paused","action":"stop","order":"kvo_before_stop_completion","intermediate":["Stopping"],"post_state":"Stopped","callbacks":[{"kind":"state_change","state":"Stopping"},{"kind":"delegate_guest_did_stop"},{"kind":"state_change","state":"Stopped"},{"kind":"completion_handler","err":null}]}
+{"kind":"rejected","pre_state":"Stopped","action":"stop","nserror_domain":"VZErrorDomain","nserror_code":3,"underlying_posix_errno":"","name":"VZErrorInvalidVirtualMachineState"}
+{"kind":"rejected","pre_state":"Running","action":"start","nserror_domain":"VZErrorDomain","nserror_code":3,"underlying_posix_errno":"","name":"VZErrorInvalidVirtualMachineState"}
+{"kind":"rejected","pre_state":"Running","action":"save","nserror_domain":"VZErrorDomain","nserror_code":3,"underlying_posix_errno":"","name":"VZErrorInvalidVirtualMachineState"}
+{"kind":"rejected","pre_state":"Stopped","action":"pause","nserror_domain":"VZErrorDomain","nserror_code":3,"underlying_posix_errno":"","name":"VZErrorInvalidVirtualMachineState"}
+{"kind":"nserror","phase":"start_limit","nserror_domain":"VZErrorDomain","nserror_code":6,"underlying_posix_errno":"EAGAIN","name":"VZErrorVirtualMachineLimitExceeded"}
+{"kind":"histogram","phase":"clonefile","p10":"1ms","p50":"2ms","p95":"4ms","p99":"8ms","max":"10ms"}
+{"kind":"histogram","phase":"start_running","p10":"5ms","p50":"10ms","p95":"20ms","p99":"40ms","max":"50ms"}
+{"kind":"histogram","phase":"vsock_connect","p10":"1ms","p50":"3ms","p95":"9ms","p99":"12ms","max":"15ms","refused_dials":3}
+{"kind":"histogram","phase":"adopt","p10":"1ms","p50":"2ms","p95":"3ms","p99":"4ms","max":"5ms"}
+{"kind":"histogram","phase":"stop_stopped","p10":"2ms","p50":"4ms","p95":"6ms","p99":"8ms","max":"10ms"}
+{"kind":"histogram","phase":"stopped_xpc_exit","p10":"1ms","p50":"2ms","p95":"3ms","p99":"4ms","max":"5ms"}
+{"kind":"vsock","so_sndbuf":8192,"so_rcvbuf":8192,"write_after_guest_kill":["EPIPE","ECONNRESET","closed_pipe"],"shut_wr":"peer_read_eof","note":"placeholder sim socketpair goals and the errno set SimVZ accepts after a guest kill; not measured on hardware. A hardware trace should keep only the errno the framework returned."}
+{"kind":"resources","phase":"running","fd_count":7,"mach_port_count":11,"phys_footprint_bytes":4096,"apfs_free_bytes":8192,"note":"placeholder high-water marks, not measured"}

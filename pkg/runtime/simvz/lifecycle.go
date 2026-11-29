@@ -33,6 +33,15 @@ func (m *machine) Start(ctx context.Context) error {
 		m.failStart(err)
 		return err
 	}
+	if err := m.replayDelay(ctx, PhaseStartRunning); err != nil {
+		m.failStart(err)
+		return err
+	}
+	if err := m.profileFailure(PhaseStart); err != nil {
+		m.failStart(err)
+		return err
+	}
+	m.armRefusedWindow()
 	immediate := m.faults.CrashGuest && m.faults.CrashAfter <= 0
 	if immediate {
 		// Still Starting, so a concurrent Stop is refused and cannot
@@ -155,6 +164,10 @@ func (m *machine) Stop(ctx context.Context, graceful time.Duration) error {
 		waitWall(ctx, graceful)
 	}
 	_ = m.pauseTransition(ctx)
+	if err := m.replayDelay(ctx, PhaseStopStopped); err != nil {
+		m.cleanupGen(ctx, stopping)
+		return err
+	}
 	steps := m.rt.stopSteps()
 	m.q.Do(func() {
 		for _, step := range steps {

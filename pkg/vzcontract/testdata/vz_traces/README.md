@@ -41,3 +41,12 @@ third-VM trace holds two slots.
 | `save_from_running.jsonl` | Save from Running is code 3 |
 | `connect_refused.jsonl` | Connect fails fast with ECONNREFUSED until the agent registers |
 | `save_restore.jsonl` | Save stays Paused; Restore from Stopped ends Paused |
+
+## Hardware schema
+
+`hw/example_transition.jsonl` is a different JSONL schema (transition
+relation, rejected NSError, latency histogram, vsock errno, resource
+high-water). It is placeholder data: `source` is `example` and the note
+says it was not measured. `ReplayDir` reads only this directory, not
+`hw/`, so the Day-1 corpus does not pick it up. `docs/hardware-gate.md`
+is the Mac Mini run that would replace the placeholder numbers.

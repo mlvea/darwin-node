@@ -194,9 +194,17 @@ func (m *machine) currentFlow() *flowGroup {
 	return m.flow
 }
 
-// streamPair is the simulated virtio-vsock fd. The buffer is small so a
-// paused peer fills it without a multi-megabyte write. The kernel may
-// clamp the request; any finite buffer is enough for the contract.
+// VsockSndBuf and VsockRcvBuf are the buffer sizes the virtio-vsock
+// stand-in requests. The kernel may clamp them or, on Linux, report
+// twice the requested value from getsockopt. The buffer stays small so a
+// paused peer fills it without a multi-megabyte write.
+const (
+	VsockSndBuf = 8 * 1024
+	VsockRcvBuf = 8 * 1024
+)
+
+// streamPair is the simulated virtio-vsock fd.
+
 func streamPair() (host, peer net.Conn, err error) {
 	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
 	if err != nil {
@@ -205,8 +213,8 @@ func streamPair() (host, peer net.Conn, err error) {
 	unix.CloseOnExec(fds[0])
 	unix.CloseOnExec(fds[1])
 	for _, fd := range fds {
-		_ = unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_SNDBUF, 8*1024)
-		_ = unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUF, 8*1024)
+		_ = unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_SNDBUF, VsockSndBuf)
+		_ = unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUF, VsockRcvBuf)
 	}
 	hf := os.NewFile(uintptr(fds[0]), "simvz-vsock-host")
 	pf := os.NewFile(uintptr(fds[1]), "simvz-vsock-peer")

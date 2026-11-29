@@ -8,10 +8,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -24,6 +24,7 @@ import (
 	"github.com/mlvea/darwin-node/pkg/runtime/simvz"
 	"github.com/mlvea/darwin-node/pkg/sidecar"
 	"github.com/mlvea/darwin-node/pkg/types"
+	"github.com/mlvea/darwin-node/pkg/vzcontract"
 
 	"github.com/virtual-kubelet/virtual-kubelet/errdefs"
 	"go.uber.org/goleak"
@@ -33,10 +34,8 @@ import (
 )
 
 const (
-	// lifeWatchdog is the per-step deadlock bound. A step that is still
-	// running when it fires dumps every goroutine and fails the input.
-	lifeWatchdog = 5 * time.Second
 	// lifeSettle is how long a step waits for pods to leave Pending.
+	// The control-plane watchdog is vzcontract.DefaultPhaseDeadlines.
 	lifeSettle = 3 * time.Second
 	// fdSlack covers descriptors the race detector keeps after the VMs
 	// are gone. Soak uses the same allowance.
@@ -46,9 +45,12 @@ const (
 	fdPerRunning = 32
 )
 
-// errDeadlock is the 5s watchdog. Shutdown is skipped when a step fails
-// this way: Drain would block on the same stuck goroutine.
-var errDeadlock = errors.New("deadlock watchdog")
+// errDeadlock is the control-plane watchdog. A status ping that does not
+// return within PhaseDeadlines.ControlPlane, or a hypervisor phase whose
+// virtual clock never advances inside that budget, skips shutdown: Drain
+// would block on the same stuck goroutine. Cold boot and StopVM use the
+// virtual-clock budgets instead of this wall timer.
+var errDeadlock = errors.New("control-plane watchdog")
 
 // FuzzNodeLifecycle drives random pod create, delete, guest crash, start
 // failure, agent restart, and node drain sequences against the provider
@@ -89,12 +91,13 @@ func runLife(t *testing.T, data []byte) (err error) {
 		leaks:      goleak.IgnoreCurrent(),
 		phases:     map[string]corev1.PodPhase{},
 		expectDown: map[string]bool{},
+		deadlines:  vzcontract.DefaultPhaseDeadlines(),
 	}
 	defer func() {
 		if h.skipShutdown || errors.Is(err, errDeadlock) {
 			return
 		}
-		shut := runWatched("shutdown", h.shutdown)
+		shut := h.runWatched("shutdown", h.shutdown)
 		if shut != nil {
 			if err == nil {
 				err = shut
@@ -106,17 +109,17 @@ func runLife(t *testing.T, data []byte) (err error) {
 		if err != nil {
 			return
 		}
-		if leak := waitNoLeak(h.leaks, 2*time.Second); leak != nil {
+		if leak := waitNoLeak(2*time.Second, h.leaks); leak != nil {
 			err = leak
 		}
 	}()
-	if err = runWatched("boot", h.boot); err != nil {
+	if err = h.runWatched("boot", h.boot); err != nil {
 		return err
 	}
 	for i, op := range h.ops {
 		h.step = i
 		h.op = op
-		stepErr := runWatched(fmt.Sprintf("step %d %s", i, op.Op), h.runStep)
+		stepErr := h.runWatched(fmt.Sprintf("step %d %s", i, op.Op), h.runStep)
 		if stepErr == nil {
 			continue
 		}
@@ -126,28 +129,6 @@ func runLife(t *testing.T, data []byte) (err error) {
 		return fmt.Errorf("%w\n%s", stepErr, h.dump())
 	}
 	return nil
-}
-
-// runWatched runs fn on another goroutine so a stuck step can still dump
-// stacks. t.Fatal stays on the test goroutine.
-func runWatched(label string, fn func() error) error {
-	errc := make(chan error, 1)
-	go func() {
-		defer func() {
-			if rec := recover(); rec != nil {
-				errc <- fmt.Errorf("%s panic: %v\n%s", label, rec, debug.Stack())
-			}
-		}()
-		errc <- fn()
-	}()
-	timer := time.NewTimer(lifeWatchdog)
-	defer timer.Stop()
-	select {
-	case err := <-errc:
-		return err
-	case <-timer.C:
-		return fmt.Errorf("%s %w (%s)\n%s", label, errDeadlock, lifeWatchdog, allStacks())
-	}
 }
 
 func allStacks() string {
@@ -161,11 +142,11 @@ func allStacks() string {
 	}
 }
 
-func waitNoLeak(opt goleak.Option, budget time.Duration) error {
+func waitNoLeak(budget time.Duration, opts ...goleak.Option) error {
 	deadline := time.Now().Add(budget)
 	var last error
 	for {
-		last = goleak.Find(opt)
+		last = goleak.Find(opts...)
 		if last == nil {
 			return nil
 		}
@@ -174,6 +155,22 @@ func waitNoLeak(opt goleak.Option, budget time.Duration) error {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// duringWatch ignores the control-plane and phase loops. Those goroutines
+// are alive for the whole step; the check after runWatched returns does
+// not use this list, so a loop that outlives the step still fails.
+func duringWatch(base goleak.Option) []goleak.Option {
+	opts := []goleak.Option{base}
+	for _, name := range []string{
+		"github.com/mlvea/darwin-node/pkg/provider.watchControlPlane",
+		"github.com/mlvea/darwin-node/pkg/provider.watchPhase",
+		"github.com/mlvea/darwin-node/pkg/provider.watchWall",
+		"github.com/mlvea/darwin-node/pkg/provider.watchStall",
+	} {
+		opts = append(opts, goleak.IgnoreTopFunction(name))
+	}
+	return opts
 }
 
 // lifeHarness is one fuzz input. One goroutine mutates it; the watchdog
@@ -192,6 +189,10 @@ type lifeHarness struct {
 	expectDown   map[string]bool
 	stashed      bool
 	skipShutdown bool
+
+	deadlines vzcontract.PhaseDeadlines
+	simClk    simvz.Clock
+	prov      atomic.Pointer[Provider]
 
 	slots *capacity.Slots
 	rt    *simvz.Runtime
@@ -220,7 +221,7 @@ func (h *lifeHarness) boot() error {
 	cfg.MaxVMs = 2
 	cfg.ImageGC = false
 	cfg.SerialConsole = false
-	rt := simvz.New(simvz.Options{Dir: simDir, Clock: simvz.NewManualClock(), MaxRunning: 2})
+	rt := simvz.New(simvz.Options{Dir: simDir, Clock: h.clock(), MaxRunning: 2})
 	eng := engine.New(cfg, slots, rt, sidecar.None{}, event.Nop{}, "10.0.0.8")
 	clk := engine.NewVirtualClock(time.Unix(0, 0).UTC())
 	eng.SetVirtualClockForTest(clk)
@@ -238,6 +239,7 @@ func (h *lifeHarness) boot() error {
 	h.rt = rt
 	h.eng = eng
 	h.p = p
+	h.prov.Store(p)
 	h.clk = clk
 	return h.check()
 }
@@ -532,7 +534,7 @@ func (h *lifeHarness) check() error {
 		return err
 	}
 	if quiet {
-		if err := waitNoLeak(h.leaks, 750*time.Millisecond); err != nil {
+		if err := waitNoLeak(750*time.Millisecond, duringWatch(h.leaks)...); err != nil {
 			return err
 		}
 	}
@@ -565,7 +567,7 @@ func (h *lifeHarness) checkReleased(allowStash bool) error {
 	if err := h.checkFDs(0, true); err != nil {
 		return err
 	}
-	return waitNoLeak(h.leaks, time.Second)
+	return waitNoLeak(time.Second, duringWatch(h.leaks)...)
 }
 
 func (h *lifeHarness) checkNode() error {

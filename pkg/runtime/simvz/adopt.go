@@ -127,7 +127,10 @@ func (m *machine) installAdopt(h *guest.Handler) {
 	h.OnWorkload = func(context.Context, guest.WorkloadReq) {
 		m.rt.trace.noteMethod(uid, guest.MethodWorkload)
 	}
-	h.AdoptFn = func(_ context.Context, req guest.AdoptReq) (guest.AdoptRes, error) {
+	h.AdoptFn = func(ctx context.Context, req guest.AdoptReq) (guest.AdoptRes, error) {
+		if err := m.replayDelay(ctx, PhaseAdopt); err != nil {
+			return guest.AdoptRes{}, err
+		}
 		m.rt.trace.noteMethod(uid, guest.MethodAdopt)
 		switch m.faults.Adopt {
 		case "error":

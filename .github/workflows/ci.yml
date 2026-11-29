@@ -21,6 +21,9 @@ jobs:
           cache-dependency-path: go.sum
       - name: vet
         run: go vet ./...
+      - name: vet hwgate
+        # Compiles the darwin&&hwgate skeletons. CI does not run them.
+        run: go vet -tags hwgate ./test/hwgate/
       - name: test
         # pkg/engine is about 90s by itself. A 90s budget killed the job
         # while the last tests were still starting.
