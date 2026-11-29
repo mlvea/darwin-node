@@ -151,14 +151,19 @@ func crashEngine(t *testing.T, e *Engine) {
 		}
 		done := make(chan struct{})
 		go func(rec *podRecord) {
-			rec.watchDone.Wait()
+			// startDone is counted before Create launches start. That
+			// goroutine counts watchDone before it returns. Waiting on
+			// watchDone first races that Add: a positive WaitGroup.Add
+			// must happen before Wait when the counter was zero. Delete
+			// waits in this order for the same reason.
 			rec.startDone.Wait()
+			rec.watchDone.Wait()
 			close(done)
 		}(rec)
 		select {
 		case <-done:
 		case <-time.After(5 * time.Second):
-			t.Fatal("pod watch did not return after cancel")
+			t.Fatal("pod start or watch did not return after cancel")
 		}
 		if agent != nil {
 			_ = agent.Close()

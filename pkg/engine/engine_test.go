@@ -668,6 +668,25 @@ func (c *countingRecorder) reasons() []string {
 	return out
 }
 
+// waitReason polls until reason is recorded. Phase becomes Running before
+// ReasonStarted is published, so a phase check alone can miss that event.
+func waitReason(t *testing.T, rec *countingRecorder, reason string) []string {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got := rec.reasons()
+		for _, r := range got {
+			if r == reason {
+				return got
+			}
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("missing event %s in %v", reason, got)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestStartEmitsProgressEvents(t *testing.T) {
 	slots, _ := capacity.New(2)
 	cfg := config.Default()
@@ -681,7 +700,7 @@ func TestStartEmitsProgressEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = waitPhase(t, e, "default", "ev", corev1.PodRunning)
-	got := rec.reasons()
+	got := waitReason(t, rec, event.ReasonStarted)
 	if len(got) < 3 {
 		t.Fatalf("want >= 3 progress events, got %v", got)
 	}
