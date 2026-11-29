@@ -258,6 +258,9 @@ make test-hardware:              PASS / FAIL / not this gate
 soak SOAK_CYCLES=1:              PASS / FAIL
 soak 24h:                        PASS / FAIL   (cycles=, elapsed=, cap_rejects=)
 cluster smoke:                   PASS / FAIL / skipped
+serial.log guest bytes:          PASS / FAIL / pending
+vz trace callback order:         PASS / FAIL / pending
+host reboot checklist:           PASS / FAIL / pending
 ```
 
 ## Already covered without this Mac
@@ -275,6 +278,88 @@ Host-side `emptyDir` size limits and projected ServiceAccount token
 refresh are also covered by those unit tests. An APFS quota that
 rejects the write itself is not part of this checklist.
 
-The host-reboot rules are in [host-reboot.md](host-reboot.md). A physical
-Mac reboot of two `restartPolicy: Never` pods is hardware-pending. CI
-covers that path in-process; see [testing.md](testing.md).
+The host-reboot rules and the numbered Mac Mini checklist are in
+[host-reboot.md](host-reboot.md). A physical reboot of two
+`restartPolicy: Never` pods is hardware-pending. CI covers that path
+in-process; see [testing.md](testing.md). The plist sweep in step 4 of
+that checklist runs only when the process after reboot is started with
+`--vm-supervisor=on`. The checked-in node plist does not pass the flag.
+
+## Guest bytes in serial.log
+
+Needs a signed `darwin-node` (Virtualization.framework) and a restore
+image. The attach code is in the darwin/arm64 vz runtime. Confirming
+that a real guest's bytes land in the file is what this procedure
+checks.
+
+1. Boot one pod through the vz runtime so the disk is the overlay at
+   `<cache>/pods/<uid>/overlay/disk.img`. The log path is
+   `<cache>/pods/<uid>/serial.log`. `podDirectory` uses the parent of
+   `overlay`.
+2. While the guest is starting, or after a boot that hangs before the
+   agent, read that file.
+
+Pass:
+
+- The file mode is 0600.
+- It contains guest firmware or kernel bytes within the boot window.
+  A zero-length file fails.
+- Past 16 MiB (`16 << 20` bytes), the previous bytes are in
+  `serial.log.1` (mode 0600) and the live file is at most 16 MiB.
+- `Stop` waits at most 2 seconds for the serial copy. If the copy has
+  not finished, it closes the host read end and returns once that copy
+  exits. A `Stop` that stays inside the serial copy after that 2
+  second wait, once the VM has stopped, fails.
+
+Fail: the file stays empty while the guest is producing serial output,
+the mode is not 0600, or `Stop` stays blocked in the serial copy after
+the 2 second wait.
+
+`--serial-console` is the interactive port for `darwin-node console`.
+This log is attached whether that flag is set.
+
+## Trace callback order and NSError catalog
+
+Needs the same signed binary and a real guest.
+
+1. Start `darwin-node` with `--vz-trace-out=<path>`. The file mode must
+   be 0600. The recorder opens it with `O_EXCL`.
+2. Start a VM, then stop it. Also issue one refused call, such as
+   `Stop` while the VM is already `Stopped`.
+3. Parse the file with `vzcontract.ParseHWTrace`.
+
+Pass:
+
+- The file parses. `source` is `hardware`.
+- `mono_ns` increases on every line. `ParseHWTrace` does not read that
+  field. The recorder's `stamp` writes a strictly increasing value, and
+  this check reads it from the file.
+- The agent token string is absent. Redacted text is `[redacted]`.
+- A successful start has `post_state` `Running`.
+- The refused call is a `rejected` line with `nserror_domain`
+  `VZErrorDomain`, `nserror_code` 3, and `name`
+  `VZErrorInvalidVirtualMachineState` when that is the error the
+  framework returned. The recorder copies domain and code from the
+  `NSError`. For `VZErrorDomain` it sets `name` from the framework
+  code's name, prefixed with `VZ`, when that name is known. Code 3 is
+  `VZErrorInvalidVirtualMachineState` in `pkg/vzcontract`.
+- On the stop transition, the recorded `state_change` /
+  `completion_handler` order matches the order observed from the
+  framework on that same run. The recorder always appends
+  `completion_handler` after the `state_change` notifications it
+  drained in this process, and it does not set `order`. A framework
+  that runs the completion handler before KVO will disagree with this
+  file, and that run fails.
+
+Fail: parse error, missing `completion_handler`, secret material in
+the file, mode other than 0600, or the recorded order disagrees with
+the framework callbacks from the same run.
+
+`request_stop` lines are best-effort. They are not in the
+`CheckTransitions` action set (`start`, `stop`, `pause`, `resume`,
+`save`). Passing a `request_stop` transition to `CheckTransitions`
+returns `unknown action`. `CheckTransitions` replays a parsed trace
+against a `Factory`. It does not measure the framework.
+
+Record serial.log, the vz trace, and the host-reboot checklist on the
+result sheet above. All three are pending until a Mac runs them.

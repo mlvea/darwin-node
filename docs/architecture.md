@@ -82,6 +82,29 @@ VMs per host. darwin-node:
 
 See [ADR 0006](adr/0006-capacity-2vm.md).
 
+## Host memory budget
+
+Node capacity memory is the host probe's physical RAM. On darwin that
+probe and the startup check both read `hw.memsize`. Allocatable memory
+is capacity minus `--reserved-memory` (default `12Gi`, previously
+`4Gi`): 36Gi on a 48Gi host. `--slot-memory-cap` (default `18Gi`) is
+the maximum guest RAM of one VM. It is not subtracted from allocatable
+a second time.
+
+`CreatePod` compares container 0's memory request with that cap before
+it compares the pod with allocatable. A request above the cap is
+`VMBudgetExceeded`. An empty request stays 4Gi. A request below 512Mi
+is raised to 512Mi. Sidecar requests do not increase the guest RAM
+`VMResources` gives the VM. The allocatable comparison still sums
+container memory requests.
+
+On darwin, `Validate` refuses to start when reserved memory plus twice
+the slot cap is greater than `hw.memsize`. Equality is allowed. The
+factor of two is the two VM slots, not `--max-vms`. A host smaller
+than 48Gi must lower one or both flags. A process that cannot read
+physical RAM skips the comparison. Detail:
+[memory-reservation.md](memory-reservation.md).
+
 ## Warm VM pool
 
 `--warm-slots=N` keeps up to N pre-booted, agent-ready guests in slots
@@ -214,6 +237,43 @@ workload's stdio, so attach does not start a shell.
   dials and enters raw mode. Independent of agent and SSH by design.
   The supervised machine does not expose that socket.
   `--serial-console` on the in-process runtime is unchanged.
+- Serial log: every VM `pkg/runtime/vz` creates on darwin/arm64 also
+  gets a `VZVirtioConsoleDeviceSerialPortConfiguration`. Guest output
+  is copied to `<cache>/pods/<uid>/serial.log` when the disk path's
+  parent directory is named `overlay` (`podDirectory` strips that
+  component). The file is mode 0600 and rotates at 16 MiB
+  (`16 << 20` bytes) to `serial.log.1`, also mode 0600. `Stop` waits
+  at most 2 seconds for that copy, then closes the host read end so
+  the copy can finish. Confirming firmware or kernel bytes from a
+  real guest is hardware-pending. See
+  [HARDWARE_VALIDATION.md](HARDWARE_VALIDATION.md).
+
+## Pod disk clone
+
+`image.CloneOverlay` creates the pod directory with `mkdir` (mode
+0700) and `clonefile(2)` of `disk.img` and `aux.img` one file at a
+time (`CLONE_NOFOLLOW` on darwin). It does not clone the image
+directory. A symlink or directory source is refused. On darwin,
+`ENOTSUP` returns an error that says a full copy was refused.
+Non-darwin byte-copies through `internal/clonefile.File`, which is
+the copy path in that package where `clonefile(2)` does not exist. A
+failure removes the directory this call created. An existing
+destination is left in place. Detail:
+[pod-disk-clone.md](pod-disk-clone.md).
+
+## VZ trace
+
+`--vz-trace-out` / `DARWIN_NODE_VZ_TRACE_OUT` is off unless set. The
+vz runtime opens that path with `O_EXCL` at mode 0600 when the runtime
+is constructed. A failed open is returned from `Create`. Later JSONL
+write errors are discarded, so they do not fail `Start` or `Stop`.
+Records follow the hardware schema in
+`pkg/vzcontract/testdata/vz_traces/hw/`. The agent token is replaced
+with `[redacted]`. `observe` appends `completion_handler` after the
+`state_change` notifications this process drained and does not set
+`order`. `request_stop` is written for a graceful `RequestStop` and is
+not an action `vzcontract.CheckTransitions` accepts. Detail:
+[vz-trace.md](vz-trace.md).
 
 ## Delta images
 
@@ -434,7 +494,7 @@ that flag.
 | `pkg/provider` | Virtual Kubelet `PodLifecycleHandler` |
 | `pkg/engine` | Pod state machine, restart policy, hooks, probes |
 | `pkg/runtime` | VM interface |
-| `pkg/runtime/vz` | Virtualization.framework (`darwin/arm64`). Cold boot calls `pkg/vmidentity` |
+| `pkg/runtime/vz` | Virtualization.framework (`darwin/arm64`). Cold boot calls `pkg/vmidentity`. Per-VM `serial.log` and the opt-in JSONL trace live here |
 | `pkg/vmidentity` | Per-pod machine identifier and private NVRAM clone. No Virtualization.framework import, so Linux tests run it. See [vm-identity.md](vm-identity.md) |
 | `pkg/runtime/fake` | In-process VM for tests |
 | `pkg/runtime/simvz` | Linux stand-in that opens real sockets. See [simvz.md](simvz.md). Not selected by `--runtime` |
@@ -442,12 +502,12 @@ that flag.
 | `pkg/supervisor` | Slot control socket, `supervisor.Adopt`, boot lease, peer-uid check, edge-triggered death watch. See [vm-supervisor.md](vm-supervisor.md) |
 | `pkg/guest` | Agent protocol, client, server, transports |
 | `pkg/capacity` | Slot table, fail-closed acquire/release |
-| `pkg/image` | OCI pull/cache/verify, clonefile overlay |
+| `pkg/image` | OCI pull/cache/verify. Pod overlays are per-file `clonefile` of `disk.img` and `aux.img`. See [pod-disk-clone.md](pod-disk-clone.md) |
+| `pkg/node` | Capacity, allocatable, conditions, labels. Capacity memory is physical RAM; allocatable subtracts `--reserved-memory`. See [memory-reservation.md](memory-reservation.md) |
 | `pkg/volume` | Materialize emptyDir/hostPath/ConfigMap/Secret/projected |
 | `pkg/net` | NAT/bridged, IP, MAC |
 | `pkg/hostport` | Userspace hostPort proxy (half-close, 5s dial and linger, 256/512 connection caps) |
 | `pkg/sidecar` | Host containers |
-| `pkg/node` | Capacity, allocatable, conditions, labels |
 | `pkg/event` | Kubernetes events |
 | `pkg/observability` | slog, Prometheus, OpenTelemetry |
 | `pkg/config` | Flags, env, file |

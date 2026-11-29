@@ -85,9 +85,15 @@ mode 0700, owned by the GUI user. launchd does not create it.
 On startup the supervised runtime deletes installed copies of
 `io.darwin-node.slot-0.plist` and `io.darwin-node.slot-1.plist` from
 `~/Library/LaunchAgents`, `/Library/LaunchAgents`, and
-`/Library/LaunchDaemons`, and bootouts those labels in the GUI and
-system domains. `io.darwin-node.node.plist` is not deleted and is not
-booted out. Its `RunAtLoad` and `KeepAlive` stay as checked in.
+`/Library/LaunchDaemons`, and bootouts those labels in the GUI domain
+(`gui/$UID/io.darwin-node.slot-N`) and the system domain. Those two
+filenames are the only ones `SweepStaleSlotJobs` removes. The sweep
+runs inside `supervised.New`, which `runtimeFor` calls only when
+`--vm-supervisor=on`. A start that leaves the flag off does not delete
+the plists and does not bootout the labels. The checked-in
+`deploy/launchd/io.darwin-node.node.plist` does not pass
+`--vm-supervisor`. `io.darwin-node.node.plist` is not deleted and is
+not booted out. Its `RunAtLoad` and `KeepAlive` stay as checked in.
 
 The files `deploy/launchd/io.darwin-node.slot-0.plist` and
 `slot-1.plist` are the historical persistent form (`RunAtLoad` true,
@@ -100,6 +106,90 @@ supervisor with no VM.
 Default spawn remains subprocess. Subprocess supervisors are not
 launchd jobs.
 
+## Mac Mini reboot checklist
+
+This procedure has not been run on a Mac. The in-process tests named in
+[testing.md](testing.md) are what CI runs.
+`TestHostRebootFailsNeverPodsWithoutDial` settles both `Never` pods in
+under one second of wall time and does not advance its fake clock.
+There is no 3-second timer in the process. Three seconds is the
+observation window below.
+
+`installHostReboot` wraps every runtime, so a recorded reboot still
+settles `restartPolicy: Never` as `HostRebooted` when
+`--vm-supervisor` is off. The supervisor slot table and
+`SweepStaleSlotJobs` exist only for a process started with the flag
+on. After `shutdown -r now`, launchd reloads the checked-in node
+plist, which does not pass the flag. `/var/run` is wiped by the
+reboot, so a transient job under `/var/run/darwin-node` is already
+gone. Persistent slot plists stay until a process with
+`--vm-supervisor=on` starts.
+
+1. Start darwin-node with `--vm-supervisor=on` and two pods, both
+   `restartPolicy: Never`, both `Running`. With the default
+   `--max-vms` of 2, the engine slot table (`pkg/capacity`) and the
+   supervisor adapter (`HeldSlots` / `FreeSlots`) are 2 used / 0 free.
+   Those counts are not a Node status field and no command prints them.
+   `darwin-node debug-dump` builds a fake runtime and a sample pod. It
+   is not this check. Two `Running` VMs are the operator-visible stand-in
+   before the reboot. The in-process test asserts the counts.
+
+2. Confirm each `cache/pods/<uid>/started` is mode 0600 and records
+   the current boot: `kern_boottime_sec` and `kern_boottime_usec` from
+   `sysctl kern.boottime`, and `host_boot_id` from
+   `kern.bootsessionuuid` when that sysctl succeeds. `pod_uid` matches
+   the directory name.
+
+3. `sudo shutdown -r now`.
+
+4. The process that runs Recover must be started with
+   `--vm-supervisor=on`. The checked-in node plist does not pass that
+   flag. `RunAtLoad` and `KeepAlive` will start it from
+   `/Library/LaunchDaemons/io.darwin-node.node.plist` after the reboot.
+   That unflagged process still settles `HostRebooted`, and it does
+   not sweep slot plists and has no supervisor slot table. Boot that
+   job out for this check (`sudo launchctl bootout
+   system/io.darwin-node.node` when it was loaded from LaunchDaemons),
+   then start one darwin-node with `--vm-supervisor=on` and the same
+   cache. Do not edit the plist. Within 3 seconds of that flagged
+   process being up:
+
+   - Both pods are `Failed`, reason `HostRebooted`, message
+     `host rebooted while the pod was running; the workload was not
+     started again`, container exit code 1, restart count left as it
+     was. Neither `Never` pod acquires a slot.
+   - The engine slot table and the supervisor adapter are 0 used / 2
+     free. The supervisor table exists because this process was started
+     with the flag on. The counts are what
+     `TestHostRebootFailsNeverPodsWithoutDial` asserts. They are not
+     printed by a command.
+   - `launchctl print gui/$UID/io.darwin-node.slot-0` and
+     `launchctl print gui/$UID/io.darwin-node.slot-1` do not find those
+     jobs. The sweep also bootouts `system/io.darwin-node.slot-0` and
+     `system/io.darwin-node.slot-1`.
+   - `io.darwin-node.slot-0.plist` and `io.darwin-node.slot-1.plist`
+     are absent from `~/Library/LaunchAgents`,
+     `/Library/LaunchAgents`, and `/Library/LaunchDaemons`. A plist
+     with any other name is left in place.
+   - `io.darwin-node.node.plist` is still the checked-in file. The
+     sweep does not delete it and does not bootout
+     `io.darwin-node.node`. Load that same file again
+     (`sudo launchctl load /Library/LaunchDaemons/io.darwin-node.node.plist`
+     when that is where it is installed) so the node-agent job is
+     loaded. If the unflagged job was left running, the
+     `HostRebooted` lines can still pass and the plist and slot-table
+     lines do not.
+
+Pass: every bullet in step 4 holds for the flagged process, and the
+node-agent job loaded afterward is still the checked-in plist. Fail: a
+pod stays `Running` or is `Failed` / `NodeRestarted`, a slot stays
+held, either slot plist remains after that flagged start, or the
+node-agent plist was replaced.
+
+`Always`, `OnFailure`, and an empty restart policy are outside this
+checklist. They keep the one-restart credit and are not marked
+`HostRebooted`.
+
 ## What a same-boot restart still does
 
 The lease `host_boot_id` and the supervisor process start time still
@@ -110,5 +200,6 @@ path. A proved host reboot does not reach it.
 The same rules are repeated for operators in
 [limitations.md](limitations.md), [architecture.md](architecture.md),
 [installation.md](installation.md), and [testing.md](testing.md).
-The in-process tests named there are what CI runs. A Mac Mini reboot
-has not been run.
+The in-process tests named there are what CI runs. The Mac Mini steps
+are [the checklist above](#mac-mini-reboot-checklist). That reboot has
+not been run.
