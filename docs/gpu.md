@@ -16,17 +16,20 @@ no MIG, no time-slice API we can set.
 
 Always on by default (required for Metal, simulators, VideoToolbox).
 
-```
---graphics=1920x1200@80          # default
---graphics=2560x1600@110
---graphics=none                  # debug; Metal will not work
-```
-
-Per-pod override (annotation):
+There is no `--graphics` flag. The node-wide setting is
+`DARWIN_NODE_GRAPHICS`, read by `Config.MergeEnv`. The default from
+`types.DefaultGraphics` is `1920x1200@80`. `none` disables the
+device. Any other value is `WxH@PPI`.
 
 ```
-darwin.node/graphics: "1920x1080@72"
+DARWIN_NODE_GRAPHICS=1920x1200@80
+DARWIN_NODE_GRAPHICS=2560x1600@110
+DARWIN_NODE_GRAPHICS=none
 ```
+
+There is no per-pod `darwin.node/graphics` annotation. Every VM on
+the node uses this one setting. `MetalReady` is False with reason
+`GraphicsDisabled` when the device is off.
 
 ## Kubernetes surface
 

@@ -58,7 +58,24 @@ supervisor. A wire-major mismatch, a supervisor that sends no
 `wire_major`, and a protocol-major rejection hold the slot and do not
 call `StopVM`. The node is cordoned `SupervisorVersionSkew` /
 `WireMajorMismatch`, and made schedulable again only while
-`darwin-node.io/cordoned-by=supervisor-skew` is still set. Linux coverage is
+`darwin-node.io/cordoned-by=supervisor-skew` is still set. The
+cordon is a JSON patch of the Node object, not `nodes/status`.
+Ownership, a conflict retry, an operator precordon, an operator
+uncordon, and a restart that clears only our annotation are
+`TestSkewHoldRetriesPatchConflict`,
+`TestRequiredNodeReadDoesNotAssumeSchedulable`, and
+`TestLateNodeReadDropsAssumedOwnership` in `pkg/node`, and
+`TestOperatorPrecordonSurvivesSkewRelease`,
+`TestOperatorCordonDuringHoldStaysCordoned`,
+`TestRestartedAgentUncordonsOwnedSkewOnce`, and
+`TestOperatorUncordonDuringHoldIsNotFought` in `pkg/engine`.
+Those tests use a fake clientset. They do not speak to a Node
+authorizer. Chart 0.3.1's `nodes` verbs (`get`, `create`, `update`,
+`patch`) are checked by `python3 deploy/helm/darwin-node/check_rbac.py`
+(Helm 3). That script is not part of `go test`.
+`cmd/darwin-node` does not call `SetSkewNodeClient` after
+`--rotate-client-certificates` finishes, so a hold in that process
+does not read the Node. Linux coverage of the slot hold is
 `TestWireMajorMismatchHoldsSlotUntilSupervisorExits` and
 `TestProtocolMajorMismatchHoldsWithoutStopping` in
 `pkg/runtime/supervised`, and

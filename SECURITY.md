@@ -124,7 +124,16 @@ tab and choose **Report a vulnerability**.
   unchanged while the flag is off. A wire-major mismatch does not stop
   the VM; the node is cordoned for the hold. It is made schedulable
   again only while `darwin-node.io/cordoned-by=supervisor-skew` is
-  still set, so an operator cordon is left in place. See
+  still set, so an operator cordon is left in place. The write is a
+  JSON patch of the Node object, not `nodes/status`. The chart
+  ServiceAccount (0.3.1) grants `patch` and `update` on `nodes` for
+  that write; the default `node` identity renders no role. On
+  Kubernetes 1.32 and 1.35 the Node authorizer allows the same patch for
+  `system:node:<nodename>`. A role that can only patch `nodes/status`
+  denies it, and a denied patch leaves a new cordon unset and an
+  existing one in place. With `--rotate-client-certificates` the
+  process does not call `SetSkewNodeClient`, so a hold does not clear
+  an operator cordon or a previous skew cordon. See
   [docs/vm-supervisor.md](docs/vm-supervisor.md),
   [docs/vm-supervisor-recovery.md](docs/vm-supervisor-recovery.md),
   [docs/vm-supervisor-versioning.md](docs/vm-supervisor-versioning.md), and
