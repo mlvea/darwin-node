@@ -2,6 +2,11 @@
 # Run the Mac as user system:node:<nodename> in group system:nodes so the
 # Node authorizer and NodeRestriction scope Secret, ConfigMap, pod, and
 # serviceaccounts/token access to pods on that node.
+# The supervisor-skew cordon JSON-patches this node object (spec and
+# darwin-node.io/cordoned-by), not nodes/status. On Kubernetes 1.32 and 1.35 the
+# Node authorizer allows that patch and update, and NodeRestriction
+# allows spec.unschedulable and annotations. A binding that can only
+# patch nodes/status denies the write. See docs/vm-supervisor-versioning.md.
 {{- if eq .Values.rbac.identity "serviceaccount" }}
 {{- if eq (len .Values.rbac.namespaces) 0 }}
 {{- fail "rbac.identity=serviceaccount requires rbac.namespaces so Secret, ConfigMap, pod, and serviceaccounts/token rules stay in a Role per namespace" }}
@@ -25,9 +30,13 @@ rules:
     resources: ["subjectaccessreviews"]
     verbs: ["create"]
   # Virtual-kubelet creates this node and patches its status.
+  # The skew cordon also JSON-patches the node object. update is the
+  # full-object verb; the agent itself calls patch, not update.
+  # NodeRestriction does not apply to this ServiceAccount, and the
+  # rule is not limited to one node name.
   - apiGroups: [""]
     resources: ["nodes"]
-    verbs: ["get", "create"]
+    verbs: ["get", "create", "update", "patch"]
   - apiGroups: [""]
     resources: ["nodes/status"]
     verbs: ["update", "patch"]

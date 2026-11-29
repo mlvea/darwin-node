@@ -35,4 +35,8 @@ the client transport without exiting. `--rotate-server-certificates`
 asks signer `kubernetes.io/kubelet-serving` to write the pair into
 `--cert-dir`. The serving-file reload above stays available when that
 flag is off. darwin-node does not approve either CSR. Both flags
-default to off. See [node-certificates.md](node-certificates.md).
+default to off. `Engine.New` still runs before that client exists,
+and the process does not call `SetSkewNodeClient`, so a
+supervisor-skew hold does not read the Node. See
+[node-certificates.md](node-certificates.md) and
+[vm-supervisor-versioning.md](vm-supervisor-versioning.md).

@@ -113,7 +113,7 @@ serving CSR. `deploy/csr/` does not grant `create` on signer
 
 Together the Node authorizer and NodeRestriction allow this process to:
 
-- create its Node and patch that Node's status
+- create its Node, get that Node, and update or patch that Node object and its status
 - list and watch pods with `spec.nodeName` equal to this node
 - update status of pods bound to this node, and delete those pods
 - get Secrets and ConfigMaps referenced by those pods
@@ -136,6 +136,40 @@ They are not cluster-wide. Pod list/watch stays on the ClusterRole because
 virtual-kubelet's informer lists at cluster scope with a `spec.nodeName`
 field selector, which a Role cannot authorize. The lease Role is only in
 `kube-node-lease`, with get, create, update, and patch.
+
+The supervisor version-skew cordon is a JSON patch of the Node
+object: `spec.unschedulable` and annotation
+`darwin-node.io/cordoned-by=supervisor-skew`. It is not a
+`nodes/status` write. Virtual-kubelet's status publisher patches
+only `nodes/status`, so the condition `SupervisorVersionSkew` can
+show while `spec.unschedulable` stays as it was. On Kubernetes 1.32 and 1.35
+the Node authorizer allows `create`, `update`, and `patch` on the
+node object. NodeRestriction allows `spec.unschedulable` and
+annotations on the node's own object, and it rejects a change to
+taints, ownerReferences, `spec.configSource`, or labels outside the
+kubelet set. A cluster that does not run the Node authorizer, or
+whose only allow for this user is `patch` on `nodes/status`, denies
+the spec patch. The GET of this node still runs. If it shows an
+operator cordon, the agent does not clear it. If the patch is
+denied, a cordon this agent meant to take is left unset, and one it
+already took stays until a client that can patch the node object
+clears it.
+
+`rbac.identity=serviceaccount` grants `get`, `create`, `update`, and
+`patch` on `nodes` (chart 0.3.1) so that identity can make the same
+write. The agent calls patch, not update. The rule is cluster-wide.
+NodeRestriction does not apply to a ServiceAccount, so this identity
+can change any node's spec. Prefer `rbac.identity=node`.
+
+`cmd/darwin-node` calls `engine.New`, and the `Recover` inside it,
+before `clusterClient`. With `--rotate-client-certificates` the node
+client exists only after the CSR is signed. The skew cordon does not
+attach a kubeconfig client in that mode, and the process does not
+call `(*engine.Engine).SetSkewNodeClient` after the certificate
+exists. Cluster mode marks the read required, so a hold does not
+claim the cordon: an operator cordon is left in place, and a skew
+cordon from a previous process is not cleared. See
+[vm-supervisor-versioning.md](vm-supervisor-versioning.md).
 
 Virtual-kubelet also starts cluster-wide Secret and ConfigMap informers.
 Neither chart identity grants that list, and the Node authorizer denies
@@ -506,7 +540,13 @@ boundary for the slot. The full model is
   `darwin-node.io/cordoned-by=supervisor-skew` is still set. An
   operator cordon is left in place, and an operator who clears
   `spec.unschedulable` during the hold is not patched back
-  (`SupervisorSkewOperatorUncordon`). See
+  (`SupervisorSkewOperatorUncordon`). The cordon write is a JSON
+  patch of the Node object, not `nodes/status`. A denied patch
+  leaves a new cordon unset and leaves one this agent already took
+  until a client that can patch the node clears it. With
+  `--rotate-client-certificates` the process does not call
+  `SetSkewNodeClient`, so that hold does not clear an operator
+  cordon or a previous skew cordon. See
   [vm-supervisor-versioning.md](vm-supervisor-versioning.md). A dead
   supervisor keeps the
   node-restart settlement. An orphan supervisor is stopped and its slot

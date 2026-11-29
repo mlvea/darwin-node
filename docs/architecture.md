@@ -289,7 +289,13 @@ stop the VM: the slot stays held and the node is cordoned
 exits. The node is made schedulable again only while
 `darwin-node.io/cordoned-by=supervisor-skew` is still set. An operator
 cordon is left in place. An operator who clears `spec.unschedulable`
-during the hold is not cordoned again.
+during the hold is not cordoned again. The write is a JSON patch of
+the Node object, not `nodes/status`. A denied patch leaves a new
+cordon unset and leaves one this agent already took in place.
+`--rotate-client-certificates` does not attach the node client:
+`cmd/darwin-node` does not call `SetSkewNodeClient` after the CSR is
+signed, so that hold does not clear an operator cordon or a previous
+skew cordon.
 Detail: [vm-supervisor-versioning.md](vm-supervisor-versioning.md). A dead
 supervisor keeps the node-restart settlement (`Never` stays `Failed` /
 `NodeRestarted`, slot free, disk removed; `Always`, `OnFailure`, and an
@@ -369,6 +375,13 @@ transport for requests that start after the swap. A request already
 inside `RoundTrip`, including a pod status write, stays on the
 transport that started it and is not dropped. darwin-node does not
 approve the CSR.
+
+`run` calls `engine.New`, which calls `Recover`, before `clusterClient`.
+With `--rotate-client-certificates`, `clusterClient` returns only after
+the CSR is signed. Nothing after that calls
+`(*engine.Engine).SetSkewNodeClient`. A supervisor-skew hold in that
+process never reads the Node. See
+[vm-supervisor-versioning.md](vm-supervisor-versioning.md).
 
 `--rotate-server-certificates` starts a second manager for signer
 `kubernetes.io/kubelet-serving`. Startup does not wait for that

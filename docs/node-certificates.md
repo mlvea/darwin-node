@@ -62,7 +62,15 @@ node then calls the API as that user. NodeRestriction and the Node
 authorizer can apply. A ServiceAccount kubeconfig cannot.
 
 The process waits until the client certificate exists before it joins,
-so the node is not registered with the bootstrap identity. The bindings
+so the node is not registered with the bootstrap identity. That wait
+is inside `clusterClient`, which `cmd/darwin-node` calls after
+`engine.New`. `Recover` has already run. The supervisor-skew cordon
+does not use this client: the process logs that
+`(*engine.Engine).SetSkewNodeClient` should be called once the client
+exists, and it does not make that call. A skew hold therefore does
+not read the Node, an operator cordon stays, and a skew cordon from
+a previous process is not cleared. See
+[vm-supervisor-versioning.md](vm-supervisor-versioning.md). The bindings
 under `deploy/csr/` allow the CSR to be created. They do not approve it.
 The first client CSR needs an approver. After the node object exists,
 kube-controller-manager's CSR approving controller can approve a renewal

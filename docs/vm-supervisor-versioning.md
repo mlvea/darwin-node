@@ -77,13 +77,45 @@ is still `supervisor-skew`. An operator who clears `spec.unschedulable`
 during a hold is not cordoned again. The agent logs a warning and
 emits one `SupervisorSkewOperatorUncordon` event.
 
-The cordon and the clear are JSON patches against the Node, not the
-status subresource. When the Node has a resourceVersion, the patch
-tests it and retries if the object changed. The client's RBAC needs
-`patch` on `nodes` as well as `nodes/status`. With
-`--rotate-client-certificates` the node client does not exist yet when
-recovery runs; call `(*engine.Engine).SetSkewNodeClient` after it
-does. Until that call, a hold does not assume the node was schedulable.
+The cordon and the clear are JSON patches of the Node object. They
+set or clear `spec.unschedulable` and the annotation
+`darwin-node.io/cordoned-by`. They are not patches of `nodes/status`.
+Virtual-kubelet's status publisher writes only that subresource, so
+the condition `SupervisorVersionSkew` can be visible while
+`spec.unschedulable` is unchanged. When the Node has a
+resourceVersion, the patch tests it and retries on a conflict or a
+failed test. The agent calls patch. It does not call update.
+
+`deploy/helm/darwin-node` (chart 0.3.1) grants `get`, `create`,
+`update`, and `patch` on `nodes`, and `update` and `patch` on
+`nodes/status`, when `rbac.identity=serviceaccount`. The default
+`rbac.identity=node` renders no ClusterRole. That Mac authenticates
+as `system:node:<nodename>`. On Kubernetes 1.32 and 1.35 the Node authorizer
+allows `create`, `update`, and `patch` on the node object, and
+NodeRestriction allows a change to `spec.unschedulable` and to
+annotations on that node's own object. NodeRestriction still rejects
+a change to taints, ownerReferences, `spec.configSource`, or labels
+outside the kubelet set. A cluster that does not run the Node
+authorizer, or that authorizes this user only with `patch` on
+`nodes/status`, denies the spec patch. The GET of this node still
+runs. If it shows an operator cordon, the agent does not clear it.
+If the patch is denied, a cordon this agent meant to take is left
+unset, and one it already took stays until a client that can patch
+the node object clears it.
+
+The ServiceAccount rule is cluster-wide, and NodeRestriction does
+not apply to a ServiceAccount, so that identity can change any
+node's spec. Prefer `rbac.identity=node`.
+
+`Engine.New` calls `Recover` before `cmd/darwin-node` has built the
+cluster client. With `--rotate-client-certificates` that client
+exists only after the CSR is signed. The skew cordon does not build
+a client from `--kubeconfig` in that mode. It logs that
+`(*engine.Engine).SetSkewNodeClient` should be called once the node
+client exists. The process does not make that call. Cluster mode
+marks the node read as required, so a hold does not claim the
+cordon: an operator cordon is left in place, and a skew cordon from
+a previous process is not cleared.
 
 A supervisor that does not send `wire_major` is wire major 0. That is
 the fail-closed path, same as an explicit 0 or any other mismatch.

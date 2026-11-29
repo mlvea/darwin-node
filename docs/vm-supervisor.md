@@ -63,7 +63,10 @@ fields in [vm-supervisor-versioning.md](vm-supervisor-versioning.md).
 The socket rejects an unknown protocol major. That rejection does not
 stop the VM: the slot stays held and the node is cordoned. The cordon
 is cleared on exit only while
-`darwin-node.io/cordoned-by=supervisor-skew` is still set. An equal
+`darwin-node.io/cordoned-by=supervisor-skew` is still set. The
+write is a JSON patch of the Node object. The chart RBAC and the
+client-certificate gap are in
+[vm-supervisor-versioning.md](vm-supervisor-versioning.md). An equal
 protocol major is accepted at any minor and any binary. A running
 supervisor therefore keeps its old binary until its VM exits. The agent
 then sends its own hello. A peer-uid failure is an error frame before
@@ -250,7 +253,10 @@ when the flag is off.
    event of that reason. The slot is released once when that supervisor
    exits. The node is made schedulable again only while
    `darwin-node.io/cordoned-by=supervisor-skew` is still set. An
-   operator cordon is left in place. Detail:
+   operator cordon is left in place. The clear is a JSON patch of
+   the Node object, not `nodes/status`. A denied patch leaves that
+   bit alone. So does a hold under `--rotate-client-certificates`,
+   because the process never attaches the node client. Detail:
    [vm-supervisor-versioning.md](vm-supervisor-versioning.md).
 4. When a VM stops, that supervisor exits 0. The next `StartVM` for the
    slot is a new process on the new binary.

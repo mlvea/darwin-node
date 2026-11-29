@@ -448,7 +448,7 @@ Host keep-away is subtracted from Allocatable. The defaults are 2 CPUs, 4Gi of m
 | `DARWIN_NODE_LISTEN_ADDRESS` | `127.0.0.1` | `--listen-address` | Kubelet HTTP bind address. The flag wins. An empty address binds every interface |
 | `KUBELET_PORT` | `10250` |  | Kubelet HTTP port. There is no flag |
 | `DARWIN_NODE_ROTATE_SERVER_CERTIFICATES` | `false` | `--rotate-server-certificates` | Opt-in. Request kubelet serving certificates (signer `kubernetes.io/kubelet-serving`). Only `true`, `1`, `false`, and `0` parse. An explicit flag wins. darwin-node does not approve the CSR. The cert directory is created only when this or client rotation is on. See [node-certificates.md](node-certificates.md) |
-| `DARWIN_NODE_ROTATE_CLIENT_CERTIFICATES` | `false` | `--rotate-client-certificates` | Opt-in. Bootstrap and rotate the node client certificate as `system:node:<nodename>` in `system:nodes`. Requires `--bootstrap-kubeconfig`. Same boolean parse as the server flag. Join waits until the certificate is signed |
+| `DARWIN_NODE_ROTATE_CLIENT_CERTIFICATES` | `false` | `--rotate-client-certificates` | Opt-in. Bootstrap and rotate the node client certificate as `system:node:<nodename>` in `system:nodes`. Requires `--bootstrap-kubeconfig`. Same boolean parse as the server flag. Join waits until the certificate is signed. `Engine.New` still runs before that client exists, and the process does not call `SetSkewNodeClient`, so a supervisor-skew hold does not read the Node. See [vm-supervisor-versioning.md](vm-supervisor-versioning.md) |
 | `DARWIN_NODE_BOOTSTRAP_KUBECONFIG` | empty | `--bootstrap-kubeconfig` | Kubeconfig used to create the first node client CSR. Required when client rotation is on |
 | `DARWIN_NODE_CERT_DIR` | `~/Library/Application Support/io.darwin-node.node/pki` | `--cert-dir` | Directory for rotated `kubelet-*-current.pem` files. Mode `0700`. Required when either rotation flag is on. Created only then |
 | `DARWIN_NODE_SHUTDOWN_GRACE` | `60s` | `--shutdown-grace-period` | Total drain budget on SIGTERM. launchd `ExitTimeOut` must be larger; see Shutdown behavior |
@@ -522,7 +522,7 @@ These are not fields of `config.Config` or `config.Supervisor`, and they have no
 
 ## Helm (optional skeleton)
 
-`deploy/helm/darwin-node` (chart 0.3.0) installs RBAC for the Mac fleet.
+`deploy/helm/darwin-node` (chart 0.3.1, app version 0.3.0) installs RBAC for the Mac fleet.
 The agent itself still runs on the Mac via launchd, not as a Linux pod.
 The chart does not start VMs.
 
@@ -558,6 +558,36 @@ issued. Secret get, ConfigMap get, pod delete, pod status update, and
 `serviceaccounts/token` create are Roles in the listed namespaces only.
 A pod in any other namespace cannot receive a projected service account
 token from this node.
+
+That identity's ClusterRole also grants `get`, `create`, `update`, and
+`patch` on `nodes`, and `update` and `patch` on `nodes/status`. The
+supervisor-skew cordon is a JSON patch of the node object
+(`spec.unschedulable` and `darwin-node.io/cordoned-by`), so it needs
+`patch` on `nodes`. The agent does not call update. The rule is
+cluster-wide, and NodeRestriction does not apply to a ServiceAccount,
+so this account can change any node's spec. Prefer `rbac.identity=node`.
+
+The default identity renders no ClusterRole. The Mac is
+`system:node:<nodename>` in `system:nodes`. On Kubernetes 1.32 and 1.35 the
+Node authorizer allows `create`, `update`, and `patch` on the node
+object, and NodeRestriction allows `spec.unschedulable` and
+annotations on that node's own object. It still rejects taint,
+ownerReference, `spec.configSource`, and non-kubelet label changes.
+A cluster that does not run the Node authorizer, or that grants this
+user `patch` only on `nodes/status`, denies the spec patch. The GET
+still runs. An operator cordon seen on that GET is left in place. A
+denied patch leaves a cordon this agent meant to take unset, and
+leaves one it already took until a client that can patch the node
+object clears it. `python3 deploy/helm/darwin-node/check_rbac.py`
+renders the chart with Helm 3 and checks these verbs. It is not part
+of `go test`.
+
+`--rotate-client-certificates` does not change that chart. `Engine.New`
+and `Recover` run before the CSR is signed, and `cmd/darwin-node`
+does not call `SetSkewNodeClient` afterwards, so a skew hold in that
+process does not read the Node. See
+[vm-supervisor-versioning.md](vm-supervisor-versioning.md) and
+[security.md](security.md).
 
 ## Homebrew (sketch)
 
