@@ -68,6 +68,24 @@ Real Virtualization.framework has no `before_accept_wait` pause, so
 and with that variable set the hardware factory returns
 hardware-pending.
 
+## Phase deadlines
+
+`vzcontract.PhaseDeadlines` is the budget the lifecycle fuzzer and a
+hardware replay share. `DefaultPhaseDeadlines` is:
+
+| Field | Budget | Clock |
+| --- | --- | --- |
+| `ControlPlane` | 5s | Wall time. A status or ctrl ping that does not return is a deadlock, on SimVZ and on a Mac. |
+| `ColdBoot` | 90s | Phase budget to vsock Ready. SimVZ measures it on the virtual clock. |
+| `StopVM` | 15s | Phase budget. SimVZ measures it on the virtual clock. |
+
+A manual clock advances logical time inside `Sleep` and reports `Wall`
+0, so a 90s boot fails the fuzzer without sleeping 90s. A hardware run
+uses the same numbers as wall-clock limits because the real clock's
+`Wall` is the identity. Stage percentiles in the Mac Mini gate are
+tighter and have to fit inside these outer bounds. See
+[simvz.md](simvz.md) and [hardware-gate.md](hardware-gate.md).
+
 ## Traces
 
 `pkg/vzcontract/testdata/vz_traces/*.jsonl` is the Day-1 corpus. Every
@@ -78,6 +96,35 @@ replay runs each op list against SimVZ and requires:
 - no completion error code outside that file's envelope
 
 The schema and the file list are in the directory README.
+`ReplayDir` reads that directory only. It does not read `hw/`.
+
+## Hardware trace schema
+
+`pkg/vzcontract/testdata/vz_traces/hw/` is a different JSONL schema. It
+is not part of the Day-1 corpus. The checked-in file is
+`hw/example_transition.jsonl`. Its `source` is `example` and the note
+says the numbers are a placeholder and were not measured.
+
+A transition is `(pre_state, action) -> intermediate states, post_state`,
+with callback order. `kind` `state_change` is `StateChangedNotify` (KVO).
+`kind` `completion_handler` is the framework completion handler. `kind`
+`delegate_guest_did_stop` is `guestDidStop`. The file also carries:
+
+- an NSError catalog (`nserror_domain`, `nserror_code`,
+  `underlying_posix_errno`)
+- per-phase latency histograms
+- vsock `SO_SNDBUF` / `SO_RCVBUF`, the errno set for a write after the
+  guest agent is killed (`EPIPE`, `ECONNRESET`, `closed_pipe`), and
+  `SHUT_WR` behaviour (`shut_wr` `peer_read_eof`)
+- per-phase resource high-water marks (`fd_count`, `mach_port_count`,
+  `phys_footprint_bytes`, `apfs_free_bytes`)
+
+`CheckTransitions` requires SimVZ to produce every recorded ordering and
+to refuse, with the recorded NSError and no state change, every rejected
+pair. `pkg/runtime/simvz/hwschema_test.go` runs it on the synthetic
+trace. A hardware file (`source` `hardware`) is what a Mac Mini run
+should replace the placeholder with. See
+[hardware-gate.md](hardware-gate.md).
 
 ## Supervisor restart
 

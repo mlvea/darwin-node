@@ -113,8 +113,28 @@ hardware:
 
 `pkg/supervisor/identity_test.go` (`linux || darwin`) covers a lease
 whose `host_boot_id` or `supervisor_proc_start` does not match:
-`CheckProcessLease` fails closed. `TestEnforceStopDoesNotKillReusedPID`
+`CheckProcessLease` fails closed. That fence is unchanged: on the same
+boot it still rejects a PID another process reused.
+`TestEnforceStopDoesNotKillReusedPID`
 in `pkg/runtime/supervised/kill_test.go` leaves that pid running.
+
+Host reboot is covered in-process. `TestSameBootRestartReadoptsWithoutWorkload`
+and `TestSimulatedRebootFailsBothPods` in `pkg/engine` are the two-pod
+cases: the same boot re-adopts and does not send Workload again, and a
+wiped run directory with a different recorded boot fails both `Never`
+pods as `HostRebooted` with both slot tables free. The supervised
+Recover tests in `pkg/runtime/supervised/host_reboot_test.go` are
+`TestRecoverDoesNotDialWhenHostBootChanged`,
+`TestRecoverSkipsDialWhenStartedBootDiffers`, and
+`TestLegacyStartedLedgerStillDials`. `TestHostRebootFailsNeverPodsWithoutDial`,
+`TestHostRebootRestartsAlwaysPodOnce`, and
+`TestLegacyLedgerKeepsNodeRestarted` in `pkg/engine` cover the skip, the
+one-restart credit, and a `{}` ledger. The reboot settlement returns
+without waiting out the five-minute dead-man. A real Mac Mini reboot is
+hardware-pending. The ledger, Recover, and launchd rules are in
+[host-reboot.md](host-reboot.md). That note does not include the
+numbered shutdown checklist.
+
 Stop budgets are grace plus 10s in the supervisor and grace plus 12s in
 the node-agent (`pkg/supervisor/stop_deadline_test.go`,
 `TestAgentStopBudget`). `deploy/launchd/node_plist_test.go` requires
@@ -215,12 +235,23 @@ invariants:
 5. A pod that has reached Succeeded or Failed does not return to
    Running or Pending. A Never pod, or a pod that was already terminal,
    stays down across a process restart.
-6. Boot, each step, and shutdown run under a 5 second watchdog. On
-   expiry it dumps every goroutine stack and fails the input.
+6. Each step runs under `vzcontract.PhaseDeadlines`
+   (`DefaultPhaseDeadlines`). A control-plane ping must return within 5s
+   of wall time. Cold boot is a 90s budget to vsock Ready, and StopVM is
+   15s. Those two are phase budgets on the SimVZ virtual clock, so a
+   manual clock fails an overrun without sleeping the fuzzer. Create and
+   process restart use the cold-boot budget. Delete, drain, and shutdown
+   use the StopVM budget. A guest crash or a start failure has no phase
+   budget; the 5s ping still applies, and a phase whose virtual clock
+   does not advance inside that 5s is the same control-plane failure.
+   On expiry the watchdog dumps every goroutine stack and fails the
+   input. A hardware run reuses the same struct as wall-clock limits.
+   See [simvz.md](simvz.md) and [vzcontract.md](vzcontract.md).
 
 The fault-free subset, with no guest crash and no start failure, is
 `pkg/provider/testdata/fuzz/node_lifecycle_hardware.jsonl`. That list is
-the Mac Mini hardware gate. `TestNodeLifecycleHardwareReplay`
+a replay a Mac Mini can run later. It is not `scripts/hw-gate.sh`.
+`TestNodeLifecycleHardwareReplay`
 (`pkg/provider/hardware_replay_darwin_test.go`, built with
 `darwin && arm64`) skips unless `DARWIN_NODE_VZ_HARDWARE=1`. With that
 variable set, the test still does not drive Virtualization.framework: it
@@ -242,23 +273,34 @@ Virtualization.framework. The 24h command is the production gate from
 
 ## What requires Apple Silicon hardware
 
-The commands, the expected output, and the result sheet are in
-[HARDWARE_VALIDATION.md](HARDWARE_VALIDATION.md). Run that checklist
-once the Mac is connected. In short:
+The staged Mac Mini gate is `scripts/hw-gate.sh`. It is pull-based: an
+operator runs it on the Mac. There is no GitHub self-hosted runner for
+it. Exit 0 means the requested stages passed, exit 1 is the first failed
+stage, and exit 2 means the script stopped at a hardware-pending stage.
+Stage 0 codesigns `bin/darwin-node` and `bin/darwin-vm-supervisor`
+(`DARWIN_NODE_SUPERVISOR_BIN` overrides the supervisor path). The
+procedure, and the older `make test-hardware` checklist, are in
+[HARDWARE_VALIDATION.md](HARDWARE_VALIDATION.md) and
+[hardware-gate.md](hardware-gate.md). A green CI job is not a hardware
+pass. The shipped SimVZ latency file
+`pkg/runtime/simvz/testdata/latency_example.jsonl` is placeholder data
+(`source` `example`); it was not measured on a Mac.
 
 ```bash
-make test
-make test-hardware IMAGE=out/macos-15
-make soak IMAGE=out/macos-15 SOAK_CYCLES=1
-make soak IMAGE=out/macos-15
+make sign
+cp bin/darwin-node bin/darwin-vm-supervisor
+ulimit -n 65536
+./scripts/hw-gate.sh --stage 0
 ```
 
 `make soak` with no `IMAGE`, and `go test` on Linux, stay green without
-that checklist. They do not mark it done. The fault-free
+that gate. They do not mark it done. The fault-free
 `FuzzNodeLifecycle` replay list is
 `pkg/provider/testdata/fuzz/node_lifecycle_hardware.jsonl`
 (`TestNodeLifecycleHardwareReplay`, `darwin && arm64`). That run is
 hardware-pending. See [FuzzNodeLifecycle](#fuzznodelifecycle).
+The Mac Mini host-reboot procedure is hardware-pending; the rules are
+in [host-reboot.md](host-reboot.md).
 
 The virtio-fs read-only bit on a named cache is set in unit tests. A
 booted macOS guest has not been used to confirm the guest cannot write
@@ -329,9 +371,11 @@ same `go test` line as the two test jobs.
 Hosted macOS runners are themselves VMs and cannot boot a macOS guest, so
 they never run the hardware gate. A hosted macOS job is sometimes cancelled
 with "not acquired by runner" when GitHub has no free runner. Re-run it.
-That cancellation is a missing runner, not a failed test. The hardware
-gate still needs a bare-metal Mac
-([HARDWARE_VALIDATION.md](HARDWARE_VALIDATION.md)).
+That cancellation is a missing runner, not a failed test. A green CI
+job is not a hardware pass. The staged gate is `scripts/hw-gate.sh` on
+a bare-metal Mac
+([hardware-gate.md](hardware-gate.md),
+[HARDWARE_VALIDATION.md](HARDWARE_VALIDATION.md)).
 
 ## Visual debug (no cluster)
 

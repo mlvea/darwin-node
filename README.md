@@ -21,8 +21,9 @@ like any other workload.
 > Most of this code was written with coding agents and is still under review.
 > Linux and macOS CI cover the engine, guest protocol, images and kubelet auth,
 > using a fake runtime. **No real VM has been booted under the release gate
-> yet.** The hardware gate (`make test-hardware`) and the 24-hour
-> Virtualization.framework soak have not been run on a real Mac. Do not use
+> yet.** The staged hardware gate (`scripts/hw-gate.sh`) and the 24-hour
+> Virtualization.framework soak have not been run on a real Mac. A green
+> CI job is not that pass. Do not use
 > darwin-node as the kubelet for a production Mac fleet. Flags, APIs and the
 > guest protocol may still change. Provided **AS IS**, without warranty (see
 > [License](#license)).
@@ -32,7 +33,7 @@ like any other workload.
 | Pod lifecycle, 2-slot admission, warm pool, cache volumes, drain | ✅ Verified (fake runtime) | `go test ./... -short -race` on Linux and macOS CI |
 | Guest-agent protocol (framing, limits, capability handshake) | ✅ Verified | Unit and adversarial tests in `pkg/guest` |
 | Kubelet authn/authz (client CA, TokenReview, SubjectAccessReview) | ✅ Verified against a real API server | `make test-kubelet-auth` (envtest, kube-apiserver + etcd 1.35) |
-| Real VM boot, exec, logs, metrics, delete | ⏳ Hardware pending | `make test-hardware IMAGE=...` on a Mac, not run yet |
+| Real VM boot, exec, logs, metrics, delete | ⏳ Hardware pending | `scripts/hw-gate.sh` on a Mac ([docs/hardware-gate.md](docs/hardware-gate.md)). A green CI job is not a hardware pass. `make test-hardware` is the older `darwin-hwtest` command |
 | 24 h adopt/delete soak on Virtualization.framework | ⏳ Hardware pending | `make soak IMAGE=...`, not run yet |
 | Per-VM supervisor (`--vm-supervisor`, default off) | ⏳ Linux tests cover the control socket, engine re-adopt, lease `host_boot_id` / `supervisor_proc_start`, and the grace-plus hang caps. The flag stays off until the Mac Mini fd, App Nap, and `kickstart -k` checks pass. `Connect` during `Start` is still hardware-pending | [docs/vm-supervisor.md](docs/vm-supervisor.md), [docs/vm-supervisor-hardening.md](docs/vm-supervisor-hardening.md) |
 | Per-pod VM identity | ⏳ Cold boot ignores image `machineIdData` and mints a `MacMachineIdentifier`; golden `aux.img` is cloned per pod. Linux tests in `pkg/vmidentity`. Distinct guest `IOPlatformUUID` values are hardware-pending | [docs/vm-identity.md](docs/vm-identity.md) |
@@ -253,9 +254,13 @@ To run it as a service, use the launchd plist at
 and `stderr.log` rotate. See
 [docs/installation.md](docs/installation.md) for launchd, log rotation,
 shutdown, upgrades and Homebrew. The Homebrew formula is a sketch until
-notarized release archives exist. Slot LaunchAgents
-(`deploy/launchd/io.darwin-node.slot-0.plist` and `slot-1.plist`) belong
-to `--vm-supervisor=on` and are not loaded by that default install.
+notarized release archives exist. Do not install the slot LaunchAgents
+(`deploy/launchd/io.darwin-node.slot-0.plist` and `slot-1.plist`). They
+are the historical persistent form. `--vm-supervisor-spawn=launchd`
+writes a transient job under `/var/run/darwin-node` (`KeepAlive` false,
+no `RunAtLoad`). The node-agent plist is unchanged. See
+[docs/installation.md](docs/installation.md) and
+[docs/host-reboot.md](docs/host-reboot.md).
 
 ### 5. Cluster-side RBAC (Helm, optional)
 
@@ -495,7 +500,7 @@ Run all commands from the repo root. `make help` lists every target.
 | `make vet` / `make fmt` / `make tidy` | `go vet`, `go fmt`, `go mod tidy` | No |
 | `make soak` | 4-cycle fake-runtime adopt/delete soak | No |
 | `make soak IMAGE=<dir>` | 24 h Virtualization.framework soak (`SOAK_CYCLES=N`, `SOAK_DURATION=30m` shorten it) | Yes |
-| `make test-hardware IMAGE=<dir>` | Hardware release gate; prints `SKIP` if `IMAGE` is unset | Yes |
+| `make test-hardware IMAGE=<dir>` | Older `darwin-hwtest` checklist; prints `SKIP` if `IMAGE` is unset. The staged gate is `scripts/hw-gate.sh` | Yes |
 | `make coverage` | Coverage profile + summary | No |
 | `make licenses` | Regenerate `THIRD_PARTY_NOTICES` (run it after any dependency change) | No |
 | `make dist` | `dist/` = binaries + LICENSE + NOTICE + THIRD_PARTY_NOTICES | No |
@@ -599,7 +604,11 @@ like a kubelet. Full threat model: [SECURITY.md](SECURITY.md) and
   calls `supervisor.Adopt` on first attach and on `Recover`. With the
   flag on, engine startup calls that `Recover` and reattaches a live
   supervisor. A lease without `host_boot_id` and `supervisor_proc_start`
-  is rejected on re-adopt, and that pid is not signalled. The VM boot
+  is rejected on re-adopt, and that pid is not signalled. That fence is
+  unchanged: on the same boot it still rejects a PID another process
+  reused. The started ledger `cache/pods/<uid>/started` (mode 0600, in
+  the existing pod cache) records `kern.boottime` and `host_boot_id`.
+  Writing it adds no privilege. The VM boot
   UUID and the socket handshake stay as they are. Kubelet TLS, the
   virtualization entitlement, and the guest handshake stay as they are
   with the flag off. The node plist sets `AbandonProcessGroup` and
@@ -642,7 +651,7 @@ matter most:
   the listeners and every live splice. One side ending half-closes the
   other; both close after 5s. A dial to the guest gives up after 5s.
   The caps are 256 connections per pod and 512 per node. There is no flag.
-- **Per-VM supervisor is off by default.** With `--vm-supervisor=on`, a supervisor that is still alive is reattached as `Running` after an agent restart: the slot stays held, the disk and agent token stay, the guest is redialed, and no new VM is booted. Init is not applied again. The workload is sent once when an equal-major handshake says it has not started. A wire-major mismatch, a supervisor with no wire major, or a protocol-major rejection does not stop the VM: the slot stays held and the node is cordoned `SupervisorVersionSkew` / `WireMajorMismatch` until the last held supervisor exits. The node is made schedulable again only while `darwin-node.io/cordoned-by=supervisor-skew` is still set. An operator cordon is left in place, and an operator who clears `spec.unschedulable` during the hold is not cordoned again. The cordon is a JSON patch of the Node object. Chart 0.3.1 grants the ServiceAccount `patch` and `update` on `nodes` for that write. A `system:node` user is allowed it by the Kubernetes 1.32 and 1.35 Node authorizer; a `nodes/status`-only role is not, and a denied patch leaves a new cordon unset and an existing one in place. `--rotate-client-certificates` does not attach the node client (`SetSkewNodeClient` is not called), so that hold does not clear an operator cordon or a previous skew cordon. A dead supervisor keeps the node-restart settlement. A supervisor that disappears while the pod is running is reason and message `supervisor lost`, and restart policy does not boot a replacement. A guest booted with the flag on has no host network until the file-handle NIC is bridged. The flag stays off until the Mac Mini fd, App Nap, and `kickstart -k` checks pass. Real launchd and Virtualization.framework behaviour, including `Connect` during `Start`, is hardware-pending. See [docs/vm-supervisor.md](docs/vm-supervisor.md), [docs/vm-supervisor-recovery.md](docs/vm-supervisor-recovery.md), [docs/vm-supervisor-versioning.md](docs/vm-supervisor-versioning.md), and [docs/vm-supervisor-hardening.md](docs/vm-supervisor-hardening.md).
+- **Per-VM supervisor is off by default.** With `--vm-supervisor=on`, a supervisor that is still alive is reattached as `Running` after an agent restart: the slot stays held, the disk and agent token stay, the guest is redialed, and no new VM is booted. Init is not applied again. The workload is sent once when an equal-major handshake says it has not started. A wire-major mismatch, a supervisor with no wire major, or a protocol-major rejection does not stop the VM: the slot stays held and the node is cordoned `SupervisorVersionSkew` / `WireMajorMismatch` until the last held supervisor exits. The node is made schedulable again only while `darwin-node.io/cordoned-by=supervisor-skew` is still set. An operator cordon is left in place, and an operator who clears `spec.unschedulable` during the hold is not cordoned again. The cordon is a JSON patch of the Node object. Chart 0.3.1 grants the ServiceAccount `patch` and `update` on `nodes` for that write. A `system:node` user is allowed it by the Kubernetes 1.32 and 1.35 Node authorizer; a `nodes/status`-only role is not, and a denied patch leaves a new cordon unset and an existing one in place. `--rotate-client-certificates` does not attach the node client (`SetSkewNodeClient` is not called), so that hold does not clear an operator cordon or a previous skew cordon. A dead supervisor on this boot keeps the node-restart settlement. A recorded host reboot settles `restartPolicy: Never` as `HostRebooted` without dialing the supervisor or waiting on the five-minute dead-man, and the slot is not acquired. `Always` and `OnFailure` keep the one-restart credit and boot again. A ledger with no boot identity stays on `NodeRestarted`. See [docs/host-reboot.md](docs/host-reboot.md). A supervisor that disappears while the pod is running is reason and message `supervisor lost`, and restart policy does not boot a replacement. A guest booted with the flag on has no host network until the file-handle NIC is bridged. The flag stays off until the Mac Mini fd, App Nap, and `kickstart -k` checks pass. Real launchd and Virtualization.framework behaviour, including `Connect` during `Start`, is hardware-pending. See [docs/vm-supervisor.md](docs/vm-supervisor.md), [docs/vm-supervisor-recovery.md](docs/vm-supervisor-recovery.md), [docs/vm-supervisor-versioning.md](docs/vm-supervisor-versioning.md), and [docs/vm-supervisor-hardening.md](docs/vm-supervisor-hardening.md).
 - **Cold boots do not share a machine identifier.** Image `machineIdData` is a template. Each cold boot mints a `MacMachineIdentifier` and a private `aux.img`. A missing, empty, or symlink golden aux fails the boot. There is no flag. Virtualization.framework has no vmgenid. See [docs/vm-identity.md](docs/vm-identity.md).
 - **Guest Adopt and a per-job keychain are required.** An image whose guest agent predates `Adopt` or `EphemeralKeychain` fails every pod until it is rebuilt, unless `DARWIN_NODE_ALLOW_LEGACY_GUEST=1`. That variable skips only a missing method. The engine remembers 1024 accepted samples and then drops the oldest. Each pod gets a fresh user keychain with a guest-drawn password; golden login keychains are hidden and the System keychain is left in place. A dropped-session redial does not install another keychain. A VM restart does. The Mac Mini checklists are still open, including the real `security` output. See [docs/guest-adopt.md](docs/guest-adopt.md) and [docs/guest-keychain.md](docs/guest-keychain.md).
 - **Node certificate rotation is off by default.** `--rotate-client-certificates` makes the process `system:node:<nodename>` in `system:nodes`. The ServiceAccount kubeconfig remains the default. darwin-node does not approve CSRs, and join waits until the client certificate is signed. That client is not attached to a supervisor-skew hold (`SetSkewNodeClient` is not called). See [docs/node-certificates.md](docs/node-certificates.md).
@@ -651,17 +660,20 @@ matter most:
 
 ## Hardware validation
 
-[docs/HARDWARE_VALIDATION.md](docs/HARDWARE_VALIDATION.md) is the one-time
-checklist for a real Apple Silicon Mac, and it is the release gate:
+[docs/HARDWARE_VALIDATION.md](docs/HARDWARE_VALIDATION.md) points at the
+staged Mac Mini gate, `scripts/hw-gate.sh`
+([docs/hardware-gate.md](docs/hardware-gate.md)). It is pull-based. There
+is no GitHub self-hosted runner for it. Exit 0 is a pass of the requested
+stages, exit 1 is the first failed stage, and exit 2 stops at a
+hardware-pending stage. Stage 0 checks codesign entitlements on
+`bin/darwin-node` and `bin/darwin-vm-supervisor`
+(`DARWIN_NODE_SUPERVISOR_BIN`). A green CI job is not a hardware pass.
+The shipped SimVZ latency file
+`pkg/runtime/simvz/testdata/latency_example.jsonl` is placeholder data,
+not a measurement. `make test-hardware` is the older `darwin-hwtest`
+checklist in that same doc.
 
-1. `make test` on the Mac
-2. `make sign`, then check the entitlements
-3. `make test-hardware IMAGE=out/macos-15`. Expect `STEP BOOT/EXEC/LOGS/METRICS/DELETE OK` and `HARDWARE GATE: PASS`
-4. `make soak IMAGE=out/macos-15 SOAK_CYCLES=1`. Expect `SOAK PASS cycles=1`, `runtime=vz`
-5. `make soak IMAGE=out/macos-15`. Expect 24 h, `cap_rejects == cycles`, no fd drift
-6. Optional cluster smoke with `examples/pod.yaml` (a third pod must fail with `VMCapacityExhausted`)
-
-**Status (25 Nov 2026): not yet run.** Results go in the result sheet in that
+**Status (29 Nov 2026): not yet run.** Results go in the result sheet in that
 doc and in the PR that records them. The per-VM supervisor's LaunchAgents,
 `launchctl kickstart`, and Virtualization.framework paths (file-handle NIC,
 vsock `Connect`, pause/save) are a separate hardware-pending list. CI checks
@@ -707,7 +719,7 @@ to beta.
 cmd/darwin-node      host agent (+ console, debug-dump subcommands)
 cmd/guest-agent      in-guest agent (darwin-guest-agent)
 cmd/darwin-image     restore / inject-agent / pack / pull / verify / delta
-cmd/darwin-hwtest    hardware release gate
+cmd/darwin-hwtest    older hardware checklist (`make test-hardware`)
 cmd/darwin-soak      adopt/delete soak harness
 pkg/provider         Virtual Kubelet adapter
 pkg/engine           pod lifecycle, warm pool, caches, probes, console bridge
@@ -735,6 +747,9 @@ Which file a new concern belongs in is [docs/code-layout.md](docs/code-layout.md
 | [docs/vm-supervisor.md](docs/vm-supervisor.md) | Per-VM supervisor (`--vm-supervisor`, default off), control socket, launchd slots |
 | [docs/vm-supervisor-hardening.md](docs/vm-supervisor-hardening.md) | Fd, death watch, stop budgets, and the Mac Mini checks that keep `--vm-supervisor` default off |
 | [docs/vm-supervisor-recovery.md](docs/vm-supervisor-recovery.md) | Engine re-adopt of a live supervisor when `--vm-supervisor` is on |
+| [docs/host-reboot.md](docs/host-reboot.md) | Host reboot versus a same-boot restart (`HostRebooted`, transient launchd jobs) |
+| [docs/hardware-gate.md](docs/hardware-gate.md) | Pull-based Mac Mini gate (`scripts/hw-gate.sh`) |
+| [docs/vzcontract.md](docs/vzcontract.md) | VZ contract, phase deadlines, and the `hw/` trace schema |
 | [docs/vm-supervisor-versioning.md](docs/vm-supervisor-versioning.md) | Wire-major handshake. A mismatch holds the VM and cordons the node |
 | [docs/vm-identity.md](docs/vm-identity.md) | Per-pod Mac machine identifier and private NVRAM on cold boot |
 | [docs/guest-adopt.md](docs/guest-adopt.md) | Guest `Adopt` reseed barrier |
@@ -755,7 +770,7 @@ Which file a new concern belongs in is [docs/code-layout.md](docs/code-layout.md
 | [docs/testing.md](docs/testing.md) | Unit, fake runtime, hardware e2e |
 | [docs/kubelet-conformance.md](docs/kubelet-conformance.md) | SimVZ kubelet pod-lifecycle cases (`pkg/kubeletconformance`) |
 | [docs/stability.md](docs/stability.md) | What is proven, and the path to beta |
-| [docs/HARDWARE_VALIDATION.md](docs/HARDWARE_VALIDATION.md) | Real-Mac checklist |
+| [docs/HARDWARE_VALIDATION.md](docs/HARDWARE_VALIDATION.md) | Points at `scripts/hw-gate.sh`. The older `make test-hardware` checklist is still described there |
 | [docs/adr/](docs/adr/0000-index.md) | Architecture decision records |
 | [docs/credits.md](docs/credits.md) | Lineage and third-party licences |
 

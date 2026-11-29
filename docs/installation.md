@@ -206,31 +206,43 @@ environment variables are in
 
 ### launchd slot plists
 
-Examples live in `deploy/launchd/io.darwin-node.slot-0.plist` and
-`io.darwin-node.slot-1.plist`. They belong in the `gui/<uid>` domain, not
-beside the node LaunchDaemon. Each one runs the same signed binary:
+Do not install `deploy/launchd/io.darwin-node.slot-0.plist` or
+`io.darwin-node.slot-1.plist`. They are the historical persistent form:
+`RunAtLoad` true, `KeepAlive` `{SuccessfulExit=false}`, and run directory
+`/var/lib/darwin-node/run`. The checked-in text is what
+`cmd/darwin-node/supervisor_plist_test.go` pins. It is not the job the
+agent submits.
 
-```text
-/usr/local/bin/darwin-node --role=supervisor --slot=N --runtime=vz --vm-supervisor-run-dir=/var/lib/darwin-node/run
-```
+`--vm-supervisor-spawn=launchd` writes a transient job at
+`/var/run/darwin-node/io.darwin-node.slot-N.plist` (mode 0600).
+`KeepAlive` is false. There is no `RunAtLoad` key. Create
+`/var/run/darwin-node` mode 0700, owned by the GUI user, before using
+that spawn mode. launchd does not create the directory. `/var/run` is
+wiped on reboot, so launchd does not reload the job.
 
-`KeepAlive` is `{SuccessfulExit=false}`. launchd restarts a supervisor
-that crashes. A supervisor that exits 0, which it does after the VM stops
-and after the dead-man switch, stays stopped. The next pod needs
-`launchctl kickstart gui/$UID/io.darwin-node.slot-N`, or an agent started
-with `--vm-supervisor-spawn=subprocess` (the default), which starts the
-slot itself with `Setsid` and does not ask launchd.
+When the process starts with `--vm-supervisor=on`, it deletes installed
+copies of `io.darwin-node.slot-0.plist` and `io.darwin-node.slot-1.plist`
+from `~/Library/LaunchAgents`, `/Library/LaunchAgents`, and
+`/Library/LaunchDaemons`, and bootouts those labels in the GUI domain
+(`gui/$UID`) and the system domain. `deploy/launchd/io.darwin-node.node.plist`
+is unchanged: it is not deleted and it is not booted out. Its `RunAtLoad`
+and `KeepAlive` stay as checked in. Until that process starts, an
+already-installed persistent slot job can still respawn a supervisor
+with no VM. A start that leaves `--vm-supervisor` off does not run this
+sweep.
 
-`--vm-supervisor-spawn=launchd` is the agent setting that runs
-`launchctl kickstart gui/<uid>/io.darwin-node.slot-N` when the socket is
-not already listening.
+Default spawn remains `subprocess`. That path starts the slot with
+`Setsid` and does not ask launchd.
 
-Create `/var/lib/darwin-node/run` mode `0700`, owned by the GUI user,
-before the first boot. launchd does not create it. The plist has no
-`Sockets` key. The process binds `<run dir>/slot-N.sock` itself. The
-agent default, when the flag is on and the run directory is left unset,
-is `~/Library/Application Support/io.darwin-node.node/run`. The boot
-lease is `<run dir>/slots/slot-N/lease.json` (mode `0600`).
+The socket and the boot lease stay in the run directory, which is
+`--vm-supervisor-run-dir` (or
+`~/Library/Application Support/io.darwin-node.node/run` when the flag is
+on and the directory is left unset). Create that directory mode 0700,
+owned by the GUI user, before the first boot. The transient plist has
+no `Sockets` key. The process binds `<run dir>/slot-N.sock` itself. The
+boot lease is `<run dir>/slots/slot-N/lease.json` (mode `0600`).
+`/var/lib/darwin-node/run` is only the run directory named by the
+historical slot plists. See [host-reboot.md](host-reboot.md).
 
 `--vm-supervisor` stays default off until a Mac Mini passes the checks in
 [vm-supervisor-hardening.md](vm-supervisor-hardening.md): file-descriptor
@@ -310,9 +322,14 @@ open. [vm-supervisor.md](vm-supervisor.md) records the same open items.
   restart count and `status.startTime` (when set) are kept. Init is not
   applied again. The workload is sent once when an equal-major re-adopt
   says it has not started. Sidecars are created again. A
-  dead supervisor keeps the node-restart settlement (`Never` stays
-  `Failed` / `NodeRestarted`, slot free, disk removed; `Always`,
-  `OnFailure`, and an empty policy receive one restart credit). A
+  dead supervisor on this boot keeps the node-restart settlement
+  (`Never` stays `Failed` / `NodeRestarted`, slot free, disk removed;
+  `Always`, `OnFailure`, and an empty policy receive one restart
+  credit). A proved host reboot settles `Never` as `HostRebooted`
+  without dialing and without waiting on the dead-man; the slot is not
+  acquired. `Always` and `OnFailure` keep that one-restart credit and
+  boot again. A ledger with no boot identity stays on `NodeRestarted`.
+  See [host-reboot.md](host-reboot.md). A
   supervisor with no matching pod directory is stopped and its slot is
   released. Startup
   still deletes pod directories whose slots are not held. Supervisor
@@ -321,7 +338,9 @@ open. [vm-supervisor.md](vm-supervisor.md) records the same open items.
   and the slot is released once. The watch does not wait for the
   dead-man switch. Any other unexpected stop is still
   `macOS VM Failed unexpectedly`. The flag stays default off. With it
-  off, `Recover` returns no machines. `Connect` during `Start` on real
+  off, `Recover` returns no machines. The started-ledger classification
+  still runs, so a recorded host reboot still settles `Never` as
+  `HostRebooted`. `Connect` during `Start` on real
   Virtualization.framework is hardware-pending. See
   [vm-supervisor.md](vm-supervisor.md) and
   [vm-supervisor-recovery.md](vm-supervisor-recovery.md).
@@ -363,15 +382,16 @@ only if that workload already exited 0) before exiting 130. It does not
 wait out `--shutdown-grace-period`.
 A crash skips that stop. With `--vm-supervisor` left off, the next
 process deletes leftover pod directories and does not boot them as
-live machines. With the flag on, a supervisor that is still alive is
-reattached and a dead supervisor follows the node-restart settlement.
-See [Upgrades](#upgrades) and
-[vm-supervisor-recovery.md](vm-supervisor-recovery.md).
+live machines. With the flag on, a supervisor that is still alive on
+this boot is reattached and a dead supervisor follows the node-restart
+settlement. A recorded host reboot is `HostRebooted` for `Never` on
+either setting of the flag. See [Upgrades](#upgrades) and
+[host-reboot.md](host-reboot.md).
 
 ## Upgrades
 
 With `--vm-supervisor` left off (the default), drain the node before
-each upgrade. A process restart, a crash, or a host reboot stops every
+each upgrade. A process restart or a crash on the same boot stops every
 pod VM. The next process deletes the leftover pod disks and does not
 resume those disks as live machines:
 
@@ -382,13 +402,22 @@ resume those disks as live machines:
 - A pod that had already `Succeeded` or `Failed` keeps that phase and
   is not started again.
 
-With `--vm-supervisor=on`, a supervisor that is still alive and whose
-lease matches `cache/pods/<uid>` is reattached as `Running`. The slot
-stays held, the disk and `control/agent-token` stay, and no new VM is
-booted. A dead supervisor keeps the settlement above: `Never` stays
-`Failed` / `NodeRestarted` with the slot free and the disk removed, and
-`Always`, `OnFailure`, and an empty policy still boot again. See
-[vm-supervisor-recovery.md](vm-supervisor-recovery.md).
+A host reboot whose `cache/pods/<uid>/started` ledger records another
+boot is not that settlement. `Never` is `Failed` / `HostRebooted`. The
+slot is not acquired, and with `--vm-supervisor=on` Recover does not
+dial or wait on the five-minute dead-man. `Always`, `OnFailure`, and an
+empty policy keep the one-restart credit and boot again. A missing
+ledger, `{}`, unreadable JSON, a `pod_uid` that does not match the
+directory, or a current boot that cannot be read stays on
+`NodeRestarted`. See [host-reboot.md](host-reboot.md).
+
+With `--vm-supervisor=on`, a supervisor that is still alive on this boot
+and whose lease matches `cache/pods/<uid>` is reattached as `Running`.
+The slot stays held, the disk and `control/agent-token` stay, and no new
+VM is booted. A dead supervisor on this boot keeps the settlement above:
+`Never` stays `Failed` / `NodeRestarted` with the slot free and the disk
+removed, and `Always`, `OnFailure`, and an empty policy still boot
+again. See [vm-supervisor-recovery.md](vm-supervisor-recovery.md).
 
 Draining first lets the pods shut down through the normal path, so a
 Job is not failed by the upgrade and an Always pod is not killed mid-run.
@@ -509,7 +538,7 @@ The socket path limit for `--vm-supervisor-run-dir` is in [Socket path limit](#s
 | `DARWIN_NODE_SLOT` | `-1` | `--slot` | Slot `0` or `1`. `-1` means unset. A non-integer is a parse error. Role `supervisor` requires `0` or `1` |
 | `DARWIN_NODE_VM_SUPERVISOR_RUN_DIR` | `~/Library/Application Support/io.darwin-node.node/run` | `--vm-supervisor-run-dir` | Directory for `<run dir>/slot-N.sock` and the boot lease. Mode `0700`. On macOS the socket path must be at most 103 bytes |
 | `DARWIN_NODE_VM_SUPERVISOR_DEADMAN` | `5m` | `--vm-supervisor-deadman` | After a disconnect while a VM is running, stop it once no agent has been connected for this long. Must be a positive Go duration |
-| `DARWIN_NODE_VM_SUPERVISOR_SPAWN` | `subprocess` | `--vm-supervisor-spawn` | `subprocess` starts the slot with `Setsid`. `launchd` runs `launchctl kickstart` |
+| `DARWIN_NODE_VM_SUPERVISOR_SPAWN` | `subprocess` | `--vm-supervisor-spawn` | `subprocess` starts the slot with `Setsid`. `launchd` writes `/var/run/darwin-node/io.darwin-node.slot-N.plist` (`KeepAlive` false, no `RunAtLoad`) and runs `launchctl bootstrap` and `kickstart`. Create that directory mode 0700, owned by the GUI user, first. Do not install `deploy/launchd/io.darwin-node.slot-*.plist` |
 
 ### Environment variables outside `pkg/config`
 

@@ -245,8 +245,10 @@ returns and the normal path releases it. A second signal cancels the
 rest of that drain and still runs `Close` before exiting 130. A crash
 still skips the stop; the next process reclaims leftover pod directories.
 That reclaim is the in-process runtime (`--vm-supervisor` left off). With
-the flag on, a supervisor that is still alive is reattached and a dead
-supervisor stays on the node-restart settlement. See
+the flag on, a supervisor that is still alive is reattached. A dead
+supervisor on this boot stays on the node-restart settlement. A
+recorded host reboot settles `restartPolicy: Never` as `HostRebooted`
+without waiting on the dead-man. See
 [Per-VM supervisor](#per-vm-supervisor).
 
 ## Per-VM supervisor
@@ -262,11 +264,23 @@ the supervisor's end of the datagram socketpair used as
 `VZFileHandleNetworkDeviceAttachment`, and a connected stream toward
 the guest agent. The supervisor does not parse the guest protocol.
 
-Production examples are LaunchAgents `io.darwin-node.slot-0` and
-`io.darwin-node.slot-1` in the `gui/<uid>` domain, with `KeepAlive`
-`{SuccessfulExit=false}`. After a supervisor exits 0, launchd leaves
-that slot stopped until `launchctl kickstart gui/$UID/io.darwin-node.slot-N`
-or the agent is using `--vm-supervisor-spawn=subprocess`.
+Do not install `deploy/launchd/io.darwin-node.slot-0.plist` or
+`slot-1.plist`. Those files are the historical persistent form
+(`RunAtLoad` true, `KeepAlive` `{SuccessfulExit=false}`, run directory
+`/var/lib/darwin-node/run`). `--vm-supervisor-spawn=launchd` writes
+`/var/run/darwin-node/io.darwin-node.slot-N.plist` (mode 0600) with
+`KeepAlive` false and no `RunAtLoad`. Create `/var/run/darwin-node`
+mode 0700, owned by the GUI user, before that spawn mode. launchd does
+not create the directory. `/var/run` is wiped on reboot, so those jobs
+are not reloaded. When the process starts with `--vm-supervisor=on`, it
+deletes installed copies of the two slot filenames from
+`~/Library/LaunchAgents`, `/Library/LaunchAgents`, and
+`/Library/LaunchDaemons`, and bootouts those labels in the GUI and
+system domains. `io.darwin-node.node.plist` is not deleted and is not
+booted out. Until that process starts, an already-installed persistent
+slot job can still respawn a supervisor with no VM. Default spawn
+remains subprocess. See [host-reboot.md](host-reboot.md) and
+[installation.md](installation.md).
 
 The supervised adapter calls `supervisor.Adopt` on first attach and on
 `Recover`: a fresh `AttachChannels` Connect over `SCM_RIGHTS`, never a
@@ -297,15 +311,33 @@ cordon unset and leaves one this agent already took in place.
 signed, so that hold does not clear an operator cordon or a previous
 skew cordon.
 Detail: [vm-supervisor-versioning.md](vm-supervisor-versioning.md). A dead
-supervisor keeps the node-restart settlement (`Never` stays `Failed` /
-`NodeRestarted`, slot free, disk removed; `Always`, `OnFailure`, and an
-empty policy receive one restart credit and boot again). A supervisor with no
+supervisor on this boot keeps the node-restart settlement (`Never` stays
+`Failed` / `NodeRestarted`, slot free, disk removed; `Always`,
+`OnFailure`, and an empty policy receive one restart credit and boot
+again). A host reboot is separate. When a pod reaches `Running`, the
+engine writes `cache/pods/<uid>/started` (mode 0600, in the existing pod
+cache) with `kern.boottime` and `host_boot_id` when the kernel has one.
+That file adds no privilege. `Recover` reads it before any supervisor
+dial. If every pod directory records a different boot, `Recover` does
+not dial, does not wait on the five-minute dead-man, and does not
+acquire the slot. `restartPolicy: Never` is settled `Failed` with reason
+`HostRebooted` and exit code 1. `Always`, `OnFailure`, and an empty
+policy are not marked `HostRebooted`; they keep the one-restart credit
+and boot again. A missing ledger, `{}`, unreadable JSON, a `pod_uid`
+that does not match the directory, or a current boot that cannot be
+read stays on `NodeRestarted`. A mix still dials the legacy slot; the
+rebooted slot's lease is removed and that slot is not dialed. The lease
+`host_boot_id` fence is unchanged and still rejects a reused PID on the
+same boot. That check runs only when `Recover` is dialing. See
+[host-reboot.md](host-reboot.md). A supervisor with no
 matching pod directory is stopped and its slot is released. A
 supervisor lost while the pod is `Running` is reason and message
 `supervisor lost` on the pod. Restart policy does not boot a
 replacement, and the slot is released once. Any other unexpected stop
 is still the engine's `macOS VM Failed unexpectedly`. The flag stays
-default off. With it off, `Recover` returns no machines.
+default off. With it off, `Recover` returns no machines. The
+started-ledger classification still runs, so a recorded host reboot
+still settles `Never` as `HostRebooted`.
 `Connect` during `Start` on real Virtualization.framework is
 hardware-pending. The guest agent still dials the host, while
 `AttachChannels` dials the guest, and those meet

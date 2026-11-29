@@ -85,7 +85,7 @@ fail-closed CA cases and skips the live API server. The Linux CI job
 `kubelet auth envtest` sets the download flag and fails if the binaries
 cannot be fetched.
 
-Not verified here: `make test-hardware`, and a 24 hour `make soak IMAGE=...` result. The short fake-runtime soak is `make soak`.
+Not verified here: `scripts/hw-gate.sh` on a Mac, the older `make test-hardware`, and a 24 hour `make soak IMAGE=...` result. A green CI job is not a hardware pass. The short fake-runtime soak is `make soak`. The shipped SimVZ latency file `pkg/runtime/simvz/testdata/latency_example.jsonl` is placeholder data, not a measurement.
 A nil client-CA bundle still installs `nodeutil.NoAuth` inside
 `kubeletAuth`. Cluster startup never passes that nil: `RequireKubeletClientCA`
 returns first. The unit tests in `cmd/darwin-node/kubelet_auth_test.go`
@@ -384,9 +384,16 @@ manifest. It has not been applied to a live API server.
   ones only a minute old. With `--vm-supervisor` left off, a crash kills
   the VMs, so those directories are secrets and overlays, not live
   machines, and they are not rebuilt into the slot table. The pods are
-  not started again from the deleted disks: `Never` is marked `Failed`
-  (`NodeRestarted`); `Always` and `OnFailure` follow restart semantics.
-  Drain the node before each upgrade on that path. With the flag on,
+  not started again from the deleted disks: on the same boot, `Never`
+  is marked `Failed` (`NodeRestarted`); `Always` and `OnFailure` follow
+  restart semantics. A host reboot whose `started` ledger records
+  another boot marks `Never` `Failed` / `HostRebooted` instead, and does
+  not acquire the slot. `Always` and `OnFailure` keep the one-restart
+  credit and boot again. A missing ledger, `{}`, unreadable JSON, a
+  `pod_uid` that does not match the directory, or a current boot that
+  cannot be read stays on `NodeRestarted`. See
+  [host-reboot.md](host-reboot.md).
+  Drain the node before each upgrade on the same-boot path. With the flag on,
   startup calls the supervised runtime's `Recover` first and holds the
   slot of a live supervisor, so that pod directory, its disk, and
   `control/agent-token` stay and the guest is redialed. A dead
@@ -511,9 +518,16 @@ boundary for the slot. The full model is
   they are not part of the socket hello/ready handshake. An empty boot
   id, a mismatch, a zero start time, or a missing process fails
   `supervisor.Adopt` before the dial, and that pid is not signalled.
-  `Recover` then sends `StopVM` to a supervisor that is still listening
-  and deletes the lease, so an old lease is not reattached. See
-  [vm-supervisor-hardening.md](vm-supervisor-hardening.md).
+  On the same boot a reused PID fails because `supervisor_proc_start`
+  does not match. That fence is unchanged. After that rejection,
+  `Recover` sends `StopVM` to a supervisor that is still listening and
+  deletes the lease, so an old lease is not reattached. The started
+  ledger `cache/pods/<uid>/started` is mode 0600 in the existing pod
+  cache and records `kern.boottime` plus `host_boot_id` when the kernel
+  has one. Writing it adds no privilege. A proved host reboot does not
+  reach this fence: Recover does not dial that slot. See
+  [vm-supervisor-hardening.md](vm-supervisor-hardening.md) and
+  [host-reboot.md](host-reboot.md).
 - A supervisor the agent spawns appends stdout and stderr to
   `<run dir>/slot-N.supervisor.log` (mode 0600). Stdin is `/dev/null`.
 - The supervisor does not parse the guest protocol. A hostile guest
@@ -548,8 +562,9 @@ boundary for the slot. The full model is
   `SetSkewNodeClient`, so that hold does not clear an operator
   cordon or a previous skew cordon. See
   [vm-supervisor-versioning.md](vm-supervisor-versioning.md). A dead
-  supervisor keeps the
-  node-restart settlement. An orphan supervisor is stopped and its slot
+  supervisor on this boot keeps the
+  node-restart settlement. A recorded host reboot is `HostRebooted` for
+  `Never` and does not wait on the dead-man. An orphan supervisor is stopped and its slot
   is released. A supervisor lost while the pod is `Running` is reason
   and message `supervisor lost`, with no replacement boot. Any other
   unexpected stop is still `macOS VM Failed unexpectedly`. The flag
