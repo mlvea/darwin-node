@@ -12,14 +12,24 @@ import (
 
 // Runtime is a stub on non-Apple-Silicon platforms.
 type Runtime struct {
-	Opts runtime.Options
+	Opts     runtime.Options
+	trace    *Trace
+	traceErr error
 }
 
-func New(opts runtime.Options) *Runtime { return &Runtime{Opts: opts} }
+func New(opts runtime.Options) *Runtime {
+	r := &Runtime{Opts: opts}
+	r.initTrace()
+	return r
+}
 
 func (r *Runtime) Name() types.RuntimeName { return types.RuntimeVZ }
 
-func (r *Runtime) Create(context.Context, types.VMSpec) (runtime.Machine, error) {
+func (r *Runtime) Create(_ context.Context, spec types.VMSpec) (runtime.Machine, error) {
+	if r.traceErr != nil {
+		return nil, fmt.Errorf("vz trace: %w", r.traceErr)
+	}
+	r.bindTraceSecrets(spec.AgentToken)
 	return nil, fmt.Errorf("vz runtime requires darwin/arm64")
 }
 

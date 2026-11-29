@@ -259,7 +259,7 @@ func (c *Config) MergeEnv() error {
 		}
 		c.ReservedEphemeral = q
 	}
-	return nil
+	return c.mergeHardwareEnv()
 }
 
 // parseNonNegativeQuantity accepts a Kubernetes quantity (2, 500m, 4Gi).

@@ -27,14 +27,24 @@ import (
 
 // Runtime is the production Virtualization.framework backend.
 type Runtime struct {
-	Opts runtime.Options
+	Opts     runtime.Options
+	trace    *Trace
+	traceErr error
 }
 
-func New(opts runtime.Options) *Runtime { return &Runtime{Opts: opts} }
+func New(opts runtime.Options) *Runtime {
+	r := &Runtime{Opts: opts}
+	r.initTrace()
+	return r
+}
 
 func (r *Runtime) Name() types.RuntimeName { return types.RuntimeVZ }
 
 func (r *Runtime) Create(ctx context.Context, spec types.VMSpec) (_ runtime.Machine, err error) {
+	if r.traceErr != nil {
+		return nil, fmt.Errorf("vz trace: %w", r.traceErr)
+	}
+	r.bindTraceSecrets(spec.AgentToken)
 	if err = Available(); err != nil {
 		return nil, err
 	}
@@ -71,12 +81,31 @@ func (r *Runtime) Create(ctx context.Context, spec types.VMSpec) (_ runtime.Mach
 		}
 	}()
 	var cons *serialConsole
+	var logPump *serialPump
+	defer func() {
+		if err != nil {
+			if logPump != nil {
+				_ = logPump.Close()
+			}
+			if cons != nil {
+				_ = cons.Close()
+			}
+		}
+	}()
+	var ports []*vz.VirtioConsoleDeviceSerialPortConfiguration
+	logPump, ports, err = attachPodSerialLog(podDirectory(spec.DiskPath))
+	if err != nil {
+		return nil, fmt.Errorf("serial log: %w", err)
+	}
 	if r.Opts.SerialConsole {
-		cons, err = attachSerialConsole(cfg)
+		var port *vz.VirtioConsoleDeviceSerialPortConfiguration
+		cons, port, err = interactiveSerialPort()
 		if err != nil {
 			return nil, fmt.Errorf("serial console: %w", err)
 		}
+		ports = append(ports, port)
 	}
+	cfg.SetSerialPortsVirtualMachineConfiguration(ports)
 	ok, err := cfg.Validate()
 	if err != nil {
 		return nil, err
@@ -91,7 +120,7 @@ func (r *Runtime) Create(ctx context.Context, spec types.VMSpec) (_ runtime.Mach
 	// The platform config retains the Objective-C identifier. Keep the
 	// Go wrapper alive until that copy has happened.
 	goruntime.KeepAlive(ident)
-	m := &machine{id: spec.ID, spec: spec, vm: vm, token: spec.AgentToken, console: cons, nic: nic, boot: boot}
+	m := &machine{id: spec.ID, spec: spec, vm: vm, token: spec.AgentToken, console: cons, serialLog: logPump, nic: nic, boot: boot, trace: r.trace}
 	nic = nil
 	return m, nil
 }
@@ -115,16 +144,16 @@ func (s *serialConsole) Close() error {
 	return errW
 }
 
-func attachSerialConsole(cfg *vz.VirtualMachineConfiguration) (*serialConsole, error) {
+func interactiveSerialPort() (*serialConsole, *vz.VirtioConsoleDeviceSerialPortConfiguration, error) {
 	hostToGuestR, hostToGuestW, err := os.Pipe() // VZ reads R; we write W
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	guestToHostR, guestToHostW, err := os.Pipe() // VZ writes W; we read R
 	if err != nil {
 		_ = hostToGuestR.Close()
 		_ = hostToGuestW.Close()
-		return nil, err
+		return nil, nil, err
 	}
 	att, err := vz.NewFileHandleSerialPortAttachment(hostToGuestR, guestToHostW)
 	if err != nil {
@@ -132,14 +161,17 @@ func attachSerialConsole(cfg *vz.VirtualMachineConfiguration) (*serialConsole, e
 		_ = hostToGuestW.Close()
 		_ = guestToHostR.Close()
 		_ = guestToHostW.Close()
-		return nil, err
+		return nil, nil, err
 	}
 	port, err := vz.NewVirtioConsoleDeviceSerialPortConfiguration(att)
 	if err != nil {
-		return nil, err
+		_ = hostToGuestR.Close()
+		_ = hostToGuestW.Close()
+		_ = guestToHostR.Close()
+		_ = guestToHostW.Close()
+		return nil, nil, err
 	}
-	cfg.SetSerialPortsVirtualMachineConfiguration([]*vz.VirtioConsoleDeviceSerialPortConfiguration{port})
-	return &serialConsole{r: guestToHostR, w: hostToGuestW}, nil
+	return &serialConsole{r: guestToHostR, w: hostToGuestW}, port, nil
 }
 
 type machine struct {
@@ -148,14 +180,16 @@ type machine struct {
 	vm    *vz.VirtualMachine
 	token string
 
-	started  *time.Time
-	finished *time.Time
-	ip       string
-	listener net.Listener
-	disp     *agentDispatch
-	console  *serialConsole
-	nic      *nicFiles
-	boot     vmidentity.Boot
+	started   *time.Time
+	finished  *time.Time
+	ip        string
+	listener  net.Listener
+	disp      *agentDispatch
+	console   *serialConsole
+	serialLog *serialPump
+	nic       *nicFiles
+	boot      vmidentity.Boot
+	trace     *Trace
 }
 
 func (m *machine) ID() types.MachineID { return m.id }
@@ -176,7 +210,7 @@ func (m *machine) Start(ctx context.Context) error {
 	if m.console != nil {
 		console = m.console
 	}
-	started, err := finishStart(m.vm.Start(), m.listener, console, time.Now())
+	started, err := finishStart(m.observe("start", func() error { return m.vm.Start() }), m.listener, console, time.Now())
 	if err != nil {
 		// Stop must not close these again. The VM did not come up, or
 		// Start failed after the listener was already open.
@@ -186,6 +220,10 @@ func (m *machine) Start(ctx context.Context) error {
 		}
 		m.listener = nil
 		m.console = nil
+		if m.serialLog != nil {
+			_ = m.serialLog.Close()
+			m.serialLog = nil
+		}
 		return err
 	}
 	m.started = started
@@ -211,14 +249,17 @@ func (m *machine) Stop(ctx context.Context, graceful time.Duration) error {
 	// pod delete took at least terminationGracePeriodSeconds and a hard
 	// Stop afterwards could add another wait.
 	if graceful > 0 && m.vm.State() != vz.VirtualMachineStateStopped {
-		_, _ = m.vm.RequestStop()
+		_, _ = m.observe("request_stop", func() error {
+			_, reqErr := m.vm.RequestStop()
+			return reqErr
+		})
 	}
 	stopped := waitUntilStopped(ctx, graceful, systemGraceClock{}, func() vmState {
 		return mapVZState(m.vm.State())
 	})
 	var stopErr error
 	if !stopped {
-		stopErr = m.vm.Stop()
+		stopErr = m.observe("stop", func() error { return m.vm.Stop() })
 	}
 	// Drop the accept loop before finishStop closes the listener again.
 	// Close is idempotent; a conn nobody is waiting for is already closed.
@@ -237,6 +278,10 @@ func (m *machine) Stop(ctx context.Context, graceful time.Duration) error {
 	finished, err := finishStop(stopErr, m.listener, console, time.Now())
 	m.listener = nil
 	m.console = nil
+	if m.serialLog != nil {
+		_ = m.serialLog.Close()
+		m.serialLog = nil
+	}
 	if m.nic != nil {
 		m.nic.Close()
 		m.nic = nil

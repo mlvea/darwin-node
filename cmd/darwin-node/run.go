@@ -153,14 +153,7 @@ func newRuntime(cfg dnconfig.Config) (runtime.Runtime, error) {
 	case types.RuntimeFake:
 		return fake.New(), nil
 	default:
-		return vzrt.New(runtime.Options{
-			CacheDir:      cfg.CacheDir,
-			NetworkMode:   cfg.NetworkMode,
-			BridgeDevice:  cfg.BridgeInterface,
-			Graphics:      cfg.Graphics,
-			HostAgentVer:  dnconfig.Version,
-			SerialConsole: cfg.SerialConsole,
-		}), nil
+		return vzrt.New(vzRuntimeOptions(cfg, false)), nil
 	}
 }
 

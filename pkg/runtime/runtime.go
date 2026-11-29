@@ -48,4 +48,7 @@ type Options struct {
 	// The per-VM supervisor sets it so the agent can receive that
 	// descriptor. The in-process runtime leaves it false.
 	FileHandleNetwork bool
+	// VZTraceOut is a JSONL file of Virtualization.framework
+	// transitions. Empty leaves the recorder off.
+	VZTraceOut string
 }

@@ -21,7 +21,15 @@ func TestMain(m *testing.M) {
 	// controller starts: SetLogger is process-global and not safe against
 	// a worker already inside klog.V.
 	klog.SetLogger(logr.Discard())
-	os.Exit(m.Run())
+	// Default() reserves 12Gi and caps each slot at 18Gi. Validate compares
+	// that with host RAM. CI machines are smaller than the 48Gi Mac Mini,
+	// so tests assume that host unless a case installs its own reader.
+	restore := SetPhysicalMemoryReader(func() (uint64, error) {
+		return 48 << 30, nil
+	})
+	code := m.Run()
+	restore()
+	os.Exit(code)
 }
 
 func TestClientCABundleFailClosed(t *testing.T) {

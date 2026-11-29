@@ -3,9 +3,7 @@ package image
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 
-	"github.com/mlvea/darwin-node/internal/clonefile"
 	"github.com/mlvea/darwin-node/internal/digest"
 
 	ocidigest "github.com/opencontainers/go-digest"
@@ -43,27 +41,12 @@ func (i LocalImage) Verify() error {
 	return nil
 }
 
-// CloneOverlay clonefile's disk and aux into destDir.
+// CloneOverlay creates destDir with mkdir (0700) and clonefile's disk.img
+// and aux.img into it as two files. It does not clone the image directory.
 // Derived from Agoda macOS-vz-kubelet (Apache-2.0) CoW overlays;
 // overlays live next to the pod, not in /tmp.
 func CloneOverlay(img LocalImage, destDir string) (Overlay, error) {
-	if err := os.MkdirAll(destDir, 0o700); err != nil {
-		return Overlay{}, err
-	}
-	ov := Overlay{Dir: destDir}
-	if img.DiskPath != "" {
-		ov.DiskPath = filepath.Join(destDir, "disk.img")
-		if err := clonefile.File(img.DiskPath, ov.DiskPath); err != nil {
-			return Overlay{}, fmt.Errorf("clone disk: %w", err)
-		}
-	}
-	if img.AuxPath != "" {
-		ov.AuxPath = filepath.Join(destDir, "aux.img")
-		if err := clonefile.File(img.AuxPath, ov.AuxPath); err != nil {
-			return Overlay{}, fmt.Errorf("clone aux: %w", err)
-		}
-	}
-	return ov, nil
+	return cloneOverlay(img, destDir, nil)
 }
 
 // Remove deletes the overlay directory.

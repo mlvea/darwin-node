@@ -63,6 +63,9 @@ func (c Config) Validate() error {
 	if c.ReservedCPU.Sign() < 0 || c.ReservedMemory.Sign() < 0 || c.ReservedEphemeral.Sign() < 0 {
 		return fmt.Errorf("reserved resources must not be negative")
 	}
+	if err := c.validateMemoryBudget(); err != nil {
+		return err
+	}
 	for _, w := range c.CacheWriters {
 		if err := validateCacheWriter(w); err != nil {
 			return err

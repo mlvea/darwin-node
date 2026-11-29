@@ -577,10 +577,10 @@ func TestGetMetricsResourceUsesAllocationWhenGuestIsSilent(t *testing.T) {
 	}
 	eng := engine.New(cfg, slots, rt, sidecar.None{}, event.Nop{}, "10.0.0.8")
 	p := New(cfg, eng, node.Inventory{
-		Host: node.Host{LogicalCPUs: 8, MemoryBytes: 16 << 30, MemoryUsedFrac: 0.5},
+		Host: node.Host{LogicalCPUs: 8, MemoryBytes: 48 << 30, MemoryUsedFrac: 0.5},
 		Cfg:  cfg,
 	}, event.Nop{})
-	p.setHostUsage(node.Host{LogicalCPUs: 8, MemoryBytes: 16 << 30, MemoryUsedFrac: 0.5}, 0)
+	p.setHostUsage(node.Host{LogicalCPUs: 8, MemoryBytes: 48 << 30, MemoryUsedFrac: 0.5}, 0)
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "macos", Namespace: "default", UID: k8stypes.UID("u-alloc")},
 		Spec: corev1.PodSpec{Containers: []corev1.Container{{
