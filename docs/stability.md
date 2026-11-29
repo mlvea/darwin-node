@@ -12,10 +12,10 @@ word "alpha" in the README has a precise meaning.
 | Leak discipline (`internal/leakcheck`) | No module goroutines survive engine/guest lifecycle tests | Enforced continuously |
 | Failure injection (`pkg/engine/inject_test.go`) | Runtime Create/Start/Dial failures: fail closed, slots freed, state reclaimed, node reusable | Green |
 | Adversarial protocol (`pkg/guest/adversarial_test.go`) | Garbage bytes, oversized frames, wrong versions, stray stream frames, unknown methods | Green |
-| Hardware gate (`make test-hardware`) | Real Virtualization.framework boot, agent handshake over vsock, exec through PTY, logs, metrics, console socket, graceful delete | Manual command; requires a baked image and a signed binary. Run it on target hardware before any fleet use |
+| Hardware gate (`scripts/hw-gate.sh`) | Staged pull-based Mac Mini gate. Stage 0 checks codesign entitlements on `bin/darwin-node` and `bin/darwin-vm-supervisor`, nofile, socket path, APFS, sleep, orphans, and free slots. Stages 1–4 are skeletons. `make test-hardware` is the older `darwin-hwtest` command | An operator runs it on the Mac. There is no GitHub self-hosted runner. Exit 0 is a pass of the requested stages, 1 is the first failed stage, 2 stops at a hardware-pending stage. A green CI job is not a hardware pass. `pkg/runtime/simvz/testdata/latency_example.jsonl` is placeholder data, not measured. See [hardware-gate.md](hardware-gate.md) and [HARDWARE_VALIDATION.md](HARDWARE_VALIDATION.md) |
 | Adopt/delete soak (`make soak`) | Continuous create/delete of cache-volume pods on every VM slot (never more than 2), watching fd, directory, and slot drift | Short fake-runtime pass is in `go test ./pkg/soak` and `make soak` (Linux, no Virtualization.framework). The 24h Apple Silicon run (`make soak IMAGE=<baked image>`) is still an open gate |
-| Production authn (TokenReview / SubjectAccessReview) | kubelet HTTP authentication and authorization | API-server integration test passes (`make test-kubelet-auth`, Linux, `//go:build integration`, kube-apiserver + etcd 1.35). With `ClientCA` set: a client cert signed by that CA is authenticated; a ServiceAccount bearer token is authenticated via TokenReview; SubjectAccessReview allows and denies `nodes/log` and `nodes/proxy` for the node name; anonymous requests are 401; a missing or invalid CA fails closed. Cluster mode refuses to start when `ClientCA` is empty, so that path does not install `nodeutil.NoAuth`. The nil-bundle `NoAuth` wrapper remains covered by unit tests. The client CA file is re-read while the process is up; an empty or invalid replacement keeps the previous bundle (unit tests). The kubelet listen address defaults to `127.0.0.1`. Still open: hardware gate `make test-hardware`, and a 24h `make soak IMAGE=...` result |
-| Per-VM supervisor (`--vm-supervisor`, default `off`) | Versioned Unix control protocol, plus `supervisor.Adopt`: a fresh `AttachChannels` Connect over `SCM_RIGHTS`, and supervisor death as `SlotLost` / `VMFailed` `supervisor lost` within about 2s. The watch is edge-triggered epoll or kqueue. The contract test's dead-man is 1 hour; the operator default is 5m. The supervised adapter calls Adopt on first attach and on `Recover`, and releases the slot once. With the flag on, engine startup calls `Recover`: a live supervisor matching `cache/pods/<uid>` is reattached as `Running` (slot held, disk and `control/agent-token` kept, guest redialed, no new VM, restart count and `startTime` kept, init not re-applied, workload sent once only when the handshake says it has not started, sidecars recreated). A wire-major mismatch, a pre-handshake supervisor, or a protocol-major rejection holds the slot and cordons the node; it does not stop the VM. The node is made schedulable again only while `darwin-node.io/cordoned-by=supervisor-skew` is still set, so an operator cordon is left in place. The cordon is a JSON patch of the Node object (resourceVersion test, retry on conflict). Linux tests cover that ownership. They do not run the Node authorizer. Chart 0.3.1 grants the ServiceAccount `patch` and `update` on `nodes`; `rbac.identity=node` renders no role. On Kubernetes 1.32 and 1.35 the Node authorizer allows the patch, and a `nodes/status`-only binding denies it. `--rotate-client-certificates` still does not call `SetSkewNodeClient`, so that process does not read the Node during the hold. A dead supervisor keeps the node-restart settlement. An orphan supervisor is stopped. A supervisor lost at runtime is reason and message `supervisor lost`, with no replacement boot. Lease JSON includes `host_boot_id` and `supervisor_proc_start`; a lease without them fails closed on re-adopt and that pid is not signalled. Stop waits are termination grace plus 10s in the supervisor and grace plus 12s in the node-agent. A spawned supervisor logs to `<run dir>/slot-N.supervisor.log` (mode 0600) with stdin `/dev/null`. The node plist sets `AbandonProcessGroup` and `ProcessType` `Interactive` | Linux `go test` covers the socket, the SimVZ restart cases, the engine reattach (`pkg/engine`), the lease identity fence, and the stop budgets. LaunchAgents, `launchctl kickstart`, and Virtualization.framework (file-handle NIC frames, vsock `Connect` during `Start`, pause/save on macOS 14) are hardware-pending. The fd-flatness, App Nap, and `kickstart -k` checks are also hardware-pending, so the flag stays default off. With it off, `Recover` returns no machines and the previous node-restart settlement runs. See [vm-supervisor.md](vm-supervisor.md), [vm-supervisor-hardening.md](vm-supervisor-hardening.md), [vm-supervisor-recovery.md](vm-supervisor-recovery.md), [vm-supervisor-versioning.md](vm-supervisor-versioning.md), and [testing.md](testing.md) |
+| Production authn (TokenReview / SubjectAccessReview) | kubelet HTTP authentication and authorization | API-server integration test passes (`make test-kubelet-auth`, Linux, `//go:build integration`, kube-apiserver + etcd 1.35). With `ClientCA` set: a client cert signed by that CA is authenticated; a ServiceAccount bearer token is authenticated via TokenReview; SubjectAccessReview allows and denies `nodes/log` and `nodes/proxy` for the node name; anonymous requests are 401; a missing or invalid CA fails closed. Cluster mode refuses to start when `ClientCA` is empty, so that path does not install `nodeutil.NoAuth`. The nil-bundle `NoAuth` wrapper remains covered by unit tests. The client CA file is re-read while the process is up; an empty or invalid replacement keeps the previous bundle (unit tests). The kubelet listen address defaults to `127.0.0.1`. Still open: `scripts/hw-gate.sh` on a Mac (a green CI job is not a hardware pass), and a 24h `make soak IMAGE=...` result |
+| Per-VM supervisor (`--vm-supervisor`, default `off`) | Versioned Unix control protocol, plus `supervisor.Adopt`: a fresh `AttachChannels` Connect over `SCM_RIGHTS`, and supervisor death as `SlotLost` / `VMFailed` `supervisor lost` within about 2s. The watch is edge-triggered epoll or kqueue. The contract test's dead-man is 1 hour; the operator default is 5m. The supervised adapter calls Adopt on first attach and on `Recover`, and releases the slot once. With the flag on, engine startup calls `Recover`: a live supervisor matching `cache/pods/<uid>` is reattached as `Running` (slot held, disk and `control/agent-token` kept, guest redialed, no new VM, restart count and `startTime` kept, init not re-applied, workload sent once only when the handshake says it has not started, sidecars recreated). A wire-major mismatch, a pre-handshake supervisor, or a protocol-major rejection holds the slot and cordons the node; it does not stop the VM. The node is made schedulable again only while `darwin-node.io/cordoned-by=supervisor-skew` is still set, so an operator cordon is left in place. The cordon is a JSON patch of the Node object (resourceVersion test, retry on conflict). Linux tests cover that ownership. They do not run the Node authorizer. Chart 0.3.1 grants the ServiceAccount `patch` and `update` on `nodes`; `rbac.identity=node` renders no role. On Kubernetes 1.32 and 1.35 the Node authorizer allows the patch, and a `nodes/status`-only binding denies it. `--rotate-client-certificates` still does not call `SetSkewNodeClient`, so that process does not read the Node during the hold. A dead supervisor on this boot keeps the node-restart settlement. A recorded host reboot settles `restartPolicy: Never` as `HostRebooted` without dialing and without waiting on the five-minute dead-man; the slot is not acquired. `Always` and `OnFailure` keep the one-restart credit and boot again. A ledger with no boot identity stays on `NodeRestarted`. The started ledger `cache/pods/<uid>/started` is mode 0600 in the existing pod cache and records `kern.boottime` and `host_boot_id`. Writing it adds no privilege. An orphan supervisor is stopped. A supervisor lost at runtime is reason and message `supervisor lost`, with no replacement boot. Lease JSON includes `host_boot_id` and `supervisor_proc_start`; a lease without them fails closed on re-adopt and that pid is not signalled. That fence is unchanged and still rejects a reused PID on the same boot. Stop waits are termination grace plus 10s in the supervisor and grace plus 12s in the node-agent. A spawned supervisor logs to `<run dir>/slot-N.supervisor.log` (mode 0600) with stdin `/dev/null`. The node plist sets `AbandonProcessGroup` and `ProcessType` `Interactive` | Linux `go test` covers the socket, the SimVZ restart cases, the engine reattach (`pkg/engine`), the lease identity fence, and the stop budgets. LaunchAgents, `launchctl kickstart`, and Virtualization.framework (file-handle NIC frames, vsock `Connect` during `Start`, pause/save on macOS 14) are hardware-pending. The fd-flatness, App Nap, and `kickstart -k` checks are also hardware-pending, so the flag stays default off. With it off, `Recover` returns no machines and the previous node-restart settlement runs. See [vm-supervisor.md](vm-supervisor.md), [vm-supervisor-hardening.md](vm-supervisor-hardening.md), [vm-supervisor-recovery.md](vm-supervisor-recovery.md), [vm-supervisor-versioning.md](vm-supervisor-versioning.md), and [testing.md](testing.md) |
 | Per-pod VM identity | Cold boot mints a `MacMachineIdentifier` and clonefiles golden `aux.img` to a pod-private path removed on stop. Image `machineIdData` is left unused. A missing, empty, or symlink golden aux fails closed. No new flag. No vmgenid on restore; save/restore is not implemented | Linux `go test` of `pkg/vmidentity`. Distinct guest `IOPlatformUUID` values are hardware-pending. See [vm-identity.md](vm-identity.md) and [testing.md](testing.md) |
 | Guest Adopt | After agent dial and before Materialize and Workload, including on VM restart. A redial does not Adopt again. The host checks the proof and rejects a reused sample (1024 remembered, then the oldest is dropped). `DARWIN_NODE_ALLOW_LEGACY_GUEST` defaults off and skips only a missing `adopt` or `ephemeral-keychain` method. `DARWIN_NODE_GUEST_SOFTWARE_PLATFORM` is for the SimVZ child, not a VM image. Adopt does not rotate the ECID | Linux `pkg/vzcontract/uniqueness_test.go`. The Mac Mini checklist in [guest-adopt.md](guest-adopt.md) is still open |
 | Guest ephemeral keychain | Before Workload, each pod gets a fresh user keychain. The password is drawn in the guest. Golden login keychains are hidden. The System keychain is untouched. A dropped-session redial does not install another keychain. A VM restart does. An equal-major re-adopt that still has to send Workload installs it on that call. Missing capability fails the pod unless `DARWIN_NODE_ALLOW_LEGACY_GUEST` is set | Linux and SimVZ use an in-memory platform (`pkg/guest.MemoryKeychain`). The `security` checks in [guest-keychain.md](guest-keychain.md) are hardware-pending |
@@ -42,38 +42,42 @@ control-plane verified, hardware pending**.
 
 ## Running the hardware gate
 
-The full procedure, including the 24 hour soak and the result sheet, is
-[HARDWARE_VALIDATION.md](HARDWARE_VALIDATION.md). The commands below are
-the same gate.
+The staged gate is `scripts/hw-gate.sh`, described in
+[hardware-gate.md](hardware-gate.md).
+[HARDWARE_VALIDATION.md](HARDWARE_VALIDATION.md) points at that script
+and keeps the older `make test-hardware` checklist. A green CI job is
+not a hardware pass. The shipped SimVZ latency file
+`pkg/runtime/simvz/testdata/latency_example.jsonl` is placeholder data,
+not a measurement.
 
 ```bash
-# Bake an image once (needs macOS IPSW):
-bin/darwin-image restore --ipsw <path> --out out/macos-15
-bin/darwin-image inject-agent --image out/macos-15
-bin/darwin-image pack --image out/macos-15 --hardware-model <...>
-
-# Gate:
-make test-hardware IMAGE=out/macos-15
+make sign
+cp bin/darwin-node bin/darwin-vm-supervisor
+ulimit -n 65536
+./scripts/hw-gate.sh --stage 0
 ```
 
-The gate builds and ad-hoc signs its own binary (Virtualization.framework
-entitlements), then reports one line per step:
+Exit 0 means the requested stages passed. Exit 1 is the first failed
+stage. Exit 2 means the script stopped at a hardware-pending stage.
+Stage 0 checks codesign entitlements on `bin/darwin-node` and
+`bin/darwin-vm-supervisor` (`DARWIN_NODE_SUPERVISOR_BIN` overrides the
+supervisor path). There is no GitHub self-hosted runner. Stages 1–4
+are skeletons, so `./scripts/hw-gate.sh` with no arguments exits 2 at
+stage 1 after stage 0. That is not a full pass.
 
-```
-STEP BOOT        OK   boot+agent ready in 48s ip=192.168.64.2
-STEP EXEC        OK   stdin/stdout round trip through the agent protocol
-...
-HARDWARE GATE: PASS
-```
+`make test-hardware IMAGE=out/macos-15` is the older `darwin-hwtest`
+command. It prints `STEP BOOT` / `EXEC` / `LOGS` / `METRICS` / `DELETE`
+and `HARDWARE GATE: PASS`. With `IMAGE` unset it prints `SKIP` and
+exits 0. That skip is not a pass of `scripts/hw-gate.sh`. The
+`darwin-hwtest` binary accepts `--strict` to fail instead of skipping
+when the image is missing. The Makefile target does not pass that flag.
 
-Without IMAGE set it prints SKIP and exits zero, so CI can invoke it
-unconditionally; pass `--strict` to fail instead. A boot of about 48s
-fits in the default `--agent-ready-timeout` of 2m. A dial that still
-fails is retried; the pod stays Pending until it succeeds or the error
-is permanent. This gate does not boot a guest to confirm that a
-read-only named-cache mount rejects writes. That check is still
-hardware-pending. The snapshot gate itself (commit only after exit 0)
-is covered by the unit tier.
+A boot of about 48s fits in the default `--agent-ready-timeout` of 2m.
+A dial that still fails is retried; the pod stays Pending until it
+succeeds or the error is permanent. Neither command has booted a guest
+to confirm that a read-only named-cache mount rejects writes. That
+check is still hardware-pending. The snapshot rule itself (commit only
+after exit 0) is covered by the unit tier.
 
 ## Running the soak
 

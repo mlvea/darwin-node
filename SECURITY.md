@@ -113,9 +113,18 @@ tab and choose **Report a vulnerability**.
   matching `cache/pods/<uid>` is reattached as `Running` (slot held,
   disk and agent token kept, guest redialed, no new VM). A lease
   without `host_boot_id` and `supervisor_proc_start` is rejected on
-  re-adopt, and that pid is not signalled. The VM boot UUID and the
-  socket handshake are unchanged. A dead supervisor keeps the
-  node-restart settlement. A supervisor lost at runtime is reason and
+  re-adopt, and that pid is not signalled. That fence is unchanged: on
+  the same boot it still rejects a PID another process reused. The
+  started ledger `cache/pods/<uid>/started` is mode 0600 in the existing
+  pod cache. It records `kern.boottime` and `host_boot_id`. Writing it
+  adds no privilege. The VM boot UUID and the
+  socket handshake are unchanged. A dead supervisor on this boot keeps
+  the node-restart settlement. A recorded host reboot settles
+  `restartPolicy: Never` as `HostRebooted` without dialing and without
+  waiting on the dead-man. The slot is not acquired. `Always` and
+  `OnFailure` keep the one-restart credit and boot again. A ledger with
+  no boot identity stays on `NodeRestarted`. See
+  [docs/host-reboot.md](docs/host-reboot.md). A supervisor lost at runtime is reason and
   message `supervisor lost`, with no replacement boot. A supervisor
   the agent spawns (`--vm-supervisor-spawn=subprocess`) appends stdout
   and stderr to `<run dir>/slot-N.supervisor.log` (mode 0600), and

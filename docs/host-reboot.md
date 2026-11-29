@@ -106,3 +106,9 @@ The lease `host_boot_id` and the supervisor process start time still
 reject a PID that another daemon reused. That check runs only when
 Recover is dialing, which is the same-boot path and the legacy-ledger
 path. A proved host reboot does not reach it.
+
+The same rules are repeated for operators in
+[limitations.md](limitations.md), [architecture.md](architecture.md),
+[installation.md](installation.md), and [testing.md](testing.md).
+The in-process tests named there are what CI runs. A Mac Mini reboot
+has not been run.

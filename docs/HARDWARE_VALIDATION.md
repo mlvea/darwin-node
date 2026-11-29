@@ -1,13 +1,66 @@
 # Hardware validation
 
-Run this once on a real Apple Silicon Mac. It is the release gate for
-Virtualization.framework: boot, guest agent, exec, logs, metrics, delete,
-and the 24 hour adopt/delete soak. Linux CI and `make soak` without
-`IMAGE` exercise the fake runtime only. Record the results in the sheet
-at the bottom and keep the command output.
+The Mac Mini gate is pull-based. An operator runs it on the Apple-silicon
+Mac. It does not use a GitHub self-hosted runner. The entry point is
+[`scripts/hw-gate.sh`](../scripts/hw-gate.sh). The stage list, the pass
+numbers, and what CI actually proves are in
+[hardware-gate.md](hardware-gate.md).
 
-Do not start until the Mac is the machine under test (a self-hosted
-runner labelled `darwin-node-e2e` is the same checklist).
+A green CI job is not a hardware pass. Linux and hosted macOS CI do not
+boot a `VZVirtualMachine`. The shipped SimVZ latency file
+`pkg/runtime/simvz/testdata/latency_example.jsonl` has `source`
+`example`. Its note says the numbers are a placeholder and were not
+measured. The hardware-schema trace
+`pkg/vzcontract/testdata/vz_traces/hw/example_transition.jsonl` is the
+same kind of placeholder. Do not quote either file as a Mac Mini result.
+
+`make test-hardware` is the older `darwin-hwtest` checklist (the `STEP
+BOOT` lines further down). It is not this gate.
+
+## Staged gate
+
+On the Mac, from a checkout of the commit you intend to ship:
+
+```bash
+make sign
+cp bin/darwin-node bin/darwin-vm-supervisor
+ulimit -n 65536
+./scripts/hw-gate.sh --stage 0
+```
+
+`darwin-node` is one signed binary with two roles. Stage 0 runs
+`codesign -d --entitlements -` on both `bin/darwin-node` and
+`bin/darwin-vm-supervisor` and requires
+`com.apple.security.virtualization` on each. Copy or hard-link the
+signed node onto the supervisor path, or set `DARWIN_NODE_SUPERVISOR_BIN`
+to a signed binary. `DARWIN_NODE_BIN` overrides the node path. The
+default for both is `bin/` under the repo root.
+
+```bash
+./scripts/hw-gate.sh                              # stage 0, then stop at stage 1
+./scripts/hw-gate.sh --stage 1
+./scripts/hw-gate.sh --stage all --trace /tmp/hw-gate.jsonl
+```
+
+The default trace is `.cache/hw-gate/trace.jsonl` (gitignored).
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Every requested stage passed. `--stage 0` can do this. |
+| 1 | A stage failed. The script stops at the first failure. |
+| 2 | Stopped at a hardware-pending stage (the test skipped). Not a pass. |
+
+A host that is not `darwin/arm64` exits 2 immediately. Stages 1–4 are
+Go skeletons. They skip unless `DARWIN_NODE_HW_GATE_EXECUTE=1`, in which
+case they fail. `./scripts/hw-gate.sh` with no arguments runs stage 0
+and then exits 2 at stage 1. Exit 2 is not a full pass.
+
+Stage 0 (budget 30s) checks all of: entitlement, `ulimit -n` >= 65536,
+unix socket path length, APFS free space, `pmset -g` field `sleep` is 0,
+zero orphan `com.apple.Virtualization.VirtualMachine` processes and
+`io.darwin-node.slot-` launchd jobs, and 2/2 slots free. Any check false
+is exit 1. The numbers for stages 1–4 are in
+[hardware-gate.md](hardware-gate.md).
 
 ## What you need
 
@@ -15,8 +68,8 @@ runner labelled `darwin-node-e2e` is the same checklist).
 - Go 1.25 or newer (`go version`)
 - `codesign` on `PATH`
 - A baked image directory with `disk.img`, `aux.img`, and `config.json`,
-  and the guest agent injected
-- Enough free disk for two macOS guests (the soak boots both slots)
+  and the guest agent injected, once stages 1–4 boot a guest
+- Enough free disk for two macOS guests
 - The darwin-node tree checked out at the commit you intend to ship
 
 Bake the image once if you do not already have one:
@@ -28,39 +81,45 @@ bin/darwin-image pack --image out/macos-15 --hardware-model <model-from-restore>
 ```
 
 `restore` and `inject-agent` are themselves hardware-only. A directory
-produced on this Mac is what the later steps consume.
+produced on this Mac is what a later guest stage consumes. Stage 0 does
+not boot that image.
 
-## 1. Unit tests on this Mac
+## Older `make test-hardware` checklist
+
+`make test-hardware` still builds `bin/darwin-hwtest`, ad-hoc signs it,
+and runs it. With `IMAGE` unset the target prints `SKIP` and exits 0.
+That skip is an unprovisioned run. It is not a pass of `scripts/hw-gate.sh`,
+and a green CI job that never runs this target is not a hardware pass.
+
+### 1. Unit tests on this Mac
 
 ```bash
 make test
 ```
 
 Pass: the command exits 0. This runs the Darwin `clonefile` path. It
-does not boot a VM. A failure here stops the checklist.
+does not boot a VM.
 
-## 2. Sign the binaries
+### 2. Sign the binaries
 
 ```bash
 make sign
 codesign -d --entitlements :- bin/darwin-node
 ```
 
-Pass: the entitlements dump contains
-`com.apple.security.virtualization`. `make test-hardware` and
-`make soak IMAGE=...` sign again when `codesign` is present; this step
-catches a missing entitlement before a long boot.
+Pass for this older binary: the entitlements dump contains
+`com.apple.security.virtualization`. The staged gate checks both
+`bin/darwin-node` and `bin/darwin-vm-supervisor` instead. `make sign`
+signs `darwin-node`, and `darwin-hwtest` / `darwin-soak` when those
+binaries are already built. It does not create `darwin-vm-supervisor`.
 
-## 3. Hardware gate
+### 3. Older hardware gate
 
 ```bash
 make test-hardware IMAGE=out/macos-15
 ```
 
-Substitute your image directory. The Makefile builds `bin/darwin-hwtest`,
-ad-hoc signs it, and runs it. With `IMAGE` unset the target prints
-`SKIP` and exits 0. That skip is an unprovisioned run, so this step
-always passes an image path.
+Substitute your image directory.
 
 Pass: exit 0, and the output contains each of these lines (the detail
 after `OK` varies):
@@ -88,10 +147,11 @@ Pass for that run: `STEP CONSOLE OK` and a socket path, then
 `HARDWARE GATE: PASS`.
 
 Any `STEP ... FAIL` line, a non-zero exit, or a missing
-`HARDWARE GATE: PASS` line fails the gate. The tool deletes the VM on
-failure. `--keep` leaves it running and is not a pass of `STEP DELETE`.
+`HARDWARE GATE: PASS` line fails this older command. The tool deletes
+the VM on failure. `--keep` leaves it running and is not a pass of
+`STEP DELETE`.
 
-## 4. One real soak cycle
+### 4. One real soak cycle
 
 ```bash
 make soak IMAGE=out/macos-15 SOAK_CYCLES=1
@@ -106,9 +166,10 @@ SOAK PASS cycles=1
 
 `runtime=vz` is required. `cap_rejects=1` on that `SOAK PASS` line means
 the third create was refused while both slots were held. `SOAK FAIL`
-or a non-zero exit stops the checklist. Fix that before the 24 hour run.
+or a non-zero exit stops the checklist. This command is the soak
+harness, not stage 4 of `scripts/hw-gate.sh`.
 
-## 5. 24 hour soak
+### 5. 24 hour soak
 
 ```bash
 make soak IMAGE=out/macos-15
@@ -142,9 +203,10 @@ Also required on that line:
 
 `SOAK FAIL`, a signal exit, or `runtime=fake` fails the soak. The fake
 runtime cannot appear on this command because `IMAGE` selects vz and a
-non-Apple host refuses `--image`.
+non-Apple host refuses `--image`. Stage 4B of the staged gate is a
+separate 24h skeleton; it is hardware-pending and is not this command.
 
-## 6. Cluster smoke
+### 6. Cluster smoke
 
 Skip this section when you are not joining a cluster. The gate and the
 soak above do not need an API server.
@@ -188,22 +250,31 @@ Commit:
 Host (sysctl -n machdep.cpu.brand_string):
 macOS (sw_vers -productVersion):
 Image directory:
-make test:                 PASS / FAIL
-make sign entitlements:    PASS / FAIL
-make test-hardware:        PASS / FAIL
-soak SOAK_CYCLES=1:        PASS / FAIL
-soak 24h:                  PASS / FAIL   (cycles=, elapsed=, cap_rejects=)
-cluster smoke:             PASS / FAIL / skipped
+scripts/hw-gate.sh --stage 0:   PASS / FAIL / exit 2
+scripts/hw-gate.sh later stages: PASS / FAIL / exit 2 (hardware-pending)
+make test:                       PASS / FAIL
+make sign entitlements:          PASS / FAIL
+make test-hardware:              PASS / FAIL / not this gate
+soak SOAK_CYCLES=1:              PASS / FAIL
+soak 24h:                        PASS / FAIL   (cycles=, elapsed=, cap_rejects=)
+cluster smoke:                   PASS / FAIL / skipped
 ```
 
 ## Already covered without this Mac
 
-These stay in Linux CI. They do not check a box above.
+These stay in Linux CI and hosted macOS CI. They do not check a box
+above. A green result here is not a hardware pass.
 
 - `make test-short` and `go test ./... -short` (fake runtime, unit tests)
 - `make soak` with no `IMAGE` (4 fake-runtime cycles)
 - `make test-kubelet-auth` (TokenReview and SubjectAccessReview)
+- `go vet -tags hwgate ./test/hwgate/` on the macOS CI job (typecheck
+  only; the tagged tests are not run)
 
 Host-side `emptyDir` size limits and projected ServiceAccount token
 refresh are also covered by those unit tests. An APFS quota that
 rejects the write itself is not part of this checklist.
+
+The host-reboot rules are in [host-reboot.md](host-reboot.md). A physical
+Mac reboot of two `restartPolicy: Never` pods is hardware-pending. CI
+covers that path in-process; see [testing.md](testing.md).
