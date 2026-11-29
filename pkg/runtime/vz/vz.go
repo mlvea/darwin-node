@@ -249,7 +249,7 @@ func (m *machine) Stop(ctx context.Context, graceful time.Duration) error {
 	// pod delete took at least terminationGracePeriodSeconds and a hard
 	// Stop afterwards could add another wait.
 	if graceful > 0 && m.vm.State() != vz.VirtualMachineStateStopped {
-		_, _ = m.observe("request_stop", func() error {
+		_ = m.observe("request_stop", func() error {
 			_, reqErr := m.vm.RequestStop()
 			return reqErr
 		})
