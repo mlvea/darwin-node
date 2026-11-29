@@ -50,13 +50,5 @@ func supervisorRuntime(cfg dnconfig.Config) (runtime.Runtime, error) {
 		rt.SetBridgeGuest(true)
 		return rt, nil
 	}
-	return vzrt.New(runtime.Options{
-		CacheDir:          cfg.CacheDir,
-		NetworkMode:       cfg.NetworkMode,
-		BridgeDevice:      cfg.BridgeInterface,
-		Graphics:          cfg.Graphics,
-		HostAgentVer:      dnconfig.Version,
-		SerialConsole:     cfg.SerialConsole,
-		FileHandleNetwork: true,
-	}), nil
+	return vzrt.New(vzRuntimeOptions(cfg, true)), nil
 }

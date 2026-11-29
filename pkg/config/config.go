@@ -38,6 +38,9 @@ type Config struct {
 	ReservedCPU       resource.Quantity
 	ReservedMemory    resource.Quantity
 	ReservedEphemeral resource.Quantity
+	// SlotMemoryCap is the maximum guest RAM for one VM. The default is
+	// 18Gi. ReservedMemory + 2*SlotMemoryCap must fit in physical RAM.
+	SlotMemoryCap resource.Quantity
 
 	Graphics types.Graphics
 
@@ -100,6 +103,10 @@ type Config struct {
 	// `darwin-node console`. Opt-in; independent of the guest agent.
 	SerialConsole bool
 
+	// VZTraceOut is a JSONL file of Virtualization.framework transitions.
+	// Empty leaves the recorder off. The file mode is 0600.
+	VZTraceOut string
+
 	// ShutdownGrace bounds the total drain budget on SIGTERM/SIGINT: pods
 	// are deleted with their termination grace periods until it runs out.
 	ShutdownGrace time.Duration
@@ -145,7 +152,8 @@ func Default() Config {
 		MaxVMs:                  types.AppleMaxConcurrentVMs,
 		NetworkMode:             types.NetworkNAT,
 		ReservedCPU:             resource.MustParse("2"),
-		ReservedMemory:          resource.MustParse("4Gi"),
+		ReservedMemory:          resource.MustParse("12Gi"),
+		SlotMemoryCap:           resource.MustParse("18Gi"),
 		ReservedEphemeral:       resource.MustParse("20Gi"),
 		Graphics:                types.DefaultGraphics(),
 		CacheDir:                cache,

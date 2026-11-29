@@ -48,10 +48,12 @@ var osLabelKeys = map[string]struct{}{
 }
 
 // vmBudget is the CPU and memory one VM can be given: the node's
-// allocatable (host minus the configured reservation).
+// allocatable (host minus the configured reservation) and the per-slot
+// guest RAM cap.
 type vmBudget struct {
 	CPU    resource.Quantity
 	Memory resource.Quantity
+	Slot   resource.Quantity
 	Known  bool
 }
 
@@ -59,17 +61,17 @@ func (p *Provider) oneVMBudget() vmBudget {
 	if p == nil {
 		return vmBudget{}
 	}
+	b := vmBudget{Slot: node.SlotMemoryCap(p.cfg)}
 	inv := p.inv
 	inv.Cfg = p.cfg
 	_, alloc, err := node.Capacity(inv)
 	if err != nil {
-		return vmBudget{}
+		return b
 	}
-	return vmBudget{
-		CPU:    alloc[corev1.ResourceCPU],
-		Memory: alloc[corev1.ResourceMemory],
-		Known:  true,
-	}
+	b.CPU = alloc[corev1.ResourceCPU]
+	b.Memory = alloc[corev1.ResourceMemory]
+	b.Known = true
+	return b
 }
 
 // decideAdmission reports why pod cannot run here. Nil means it is a
@@ -83,6 +85,9 @@ func decideAdmission(pod *corev1.Pod, b vmBudget) *admissionError {
 	}
 	if msg := vmImageProblem(pod); msg != "" {
 		return &admissionError{Reason: ReasonUnsupportedPlatform, Message: msg}
+	}
+	if err := node.RejectOverSlotCap(node.GuestMemory(pod), b.Slot); err != nil {
+		return &admissionError{Reason: ReasonVMBudgetExceeded, Message: err.Error()}
 	}
 	eff := effectiveResources(pod)
 	if !b.Known {

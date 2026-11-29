@@ -39,7 +39,12 @@ import (
 var envCfg *rest.Config
 
 func TestMain(m *testing.M) {
-	os.Exit(runEnvtest(m))
+	restore := config.SetPhysicalMemoryReader(func() (uint64, error) {
+		return 48 << 30, nil
+	})
+	code := runEnvtest(m)
+	restore()
+	os.Exit(code)
 }
 
 func runEnvtest(m *testing.M) (code int) {

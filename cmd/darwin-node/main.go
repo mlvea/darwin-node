@@ -123,6 +123,7 @@ func buildCommand(start starter) (*cobra.Command, *dnconfig.Config, *shutdownGat
 	f.IntVar(&cfg.ImageGCLow, "image-gc-low-threshold", cfg.ImageGCLow, "percent used at which image GC stops (kubelet default 80)")
 	f.DurationVar(&cfg.ImageGCInterval, "image-gc-interval", cfg.ImageGCInterval, "how often to evaluate image and cache-store GC")
 	f.StringVar(&cfg.MetricsAddress, "metrics-address", cfg.MetricsAddress, "Prometheus listen address (default 127.0.0.1:9102, not node_exporter's 9100); off disables it")
+	registerHardwareFlags(cmd, &cfg)
 	registerSupervisorFlags(cmd, &sup)
 
 	cmd.AddCommand(cmdDebugDump(&cfg))
