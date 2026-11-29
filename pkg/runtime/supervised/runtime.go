@@ -28,6 +28,11 @@ type Options struct {
 	Deadman   time.Duration
 	Slots     int
 	LogLevel  string
+	// StateDir is the persistent pod root, usually <cache>/pods.
+	// Recover reads <StateDir>/<uid>/started and does not dial when
+	// every recorded host boot differs from this one. Empty leaves
+	// that decision to the engine, which reads the same files.
+	StateDir string
 	// Dial, when set, replaces the Unix dial. Tests use it so Create
 	// does not spawn a process. A dial error is returned as-is.
 	Dial func(ctx context.Context, slot int) (*supervisor.Client, error)
@@ -54,6 +59,11 @@ func New(opts Options) *Runtime {
 	}
 	if opts.Deadman <= 0 {
 		opts.Deadman = 5 * time.Minute
+	}
+	// Drop persistent per-VM LaunchAgents before any Recover dial.
+	// The node-agent plist is not one of those jobs.
+	if err := SweepStaleSlotJobs(nil); err != nil {
+		slog.Warn("stale supervisor launchd jobs", "err", err)
 	}
 	return &Runtime{Options: opts}
 }
@@ -146,7 +156,7 @@ func (r *Runtime) connect(ctx context.Context, slot int) (*supervisor.Client, er
 		return nil, err
 	}
 	if r.Spawn == "launchd" {
-		if err := kickstart(slot); err != nil {
+		if err := r.installTransientSlot(slot); err != nil {
 			return nil, err
 		}
 	} else {

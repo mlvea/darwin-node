@@ -24,11 +24,20 @@ For each supervisor slot:
   is booted.
 - No pod directory matches the lease. The supervisor is told to stop the
   VM and the slot is released.
-- The supervisor is not listening, or the boot fence fails. Nothing is
-  adopted. `RestartPolicy` `Never` stays `Failed` with reason
-  `NodeRestarted`, and the slot stays free. `Always` and `OnFailure` still
-  receive one restart credit and boot again. That is the same settlement
-  the engine already used when every VM died with the process.
+- The host boot recorded when the pod reached `Running` differs from
+  this boot. That is a host reboot, not a node-agent restart. `Never`
+  stays `Failed` with reason `HostRebooted`. The supervisor socket is
+  not dialed and the dead-man is not waited. `Always` and `OnFailure`
+  still receive one restart credit and boot again. See
+  `docs/host-reboot.md`.
+- The supervisor is not listening, or some other boot fence fails, and
+  the started ledger is missing or from this boot. Nothing is adopted.
+  `RestartPolicy` `Never` stays `Failed` with reason `NodeRestarted`,
+  and the slot stays free. `Always` and `OnFailure` still receive one
+  restart credit and boot again. That is the same settlement the engine
+  already used when every VM died with the process. A ledger with no
+  boot identity (a pod started before this record existed) stays on
+  this path.
 
 When virtual-kubelet submits the pod, the engine claims the adopted VM
 before that settlement. It reads the agent token back from
