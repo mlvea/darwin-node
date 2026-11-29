@@ -92,6 +92,21 @@ func runPhased(label string, d vzcontract.PhaseDeadlines, phase time.Duration, c
 
 	errc := make(chan error, 1)
 	fnDone := make(chan struct{})
+
+	var helpers sync.WaitGroup
+	pingc := make(chan error, 1)
+	phasec := make(chan error, 1)
+	stallc := make(chan error, 1)
+	stepc := make(chan error, 1)
+
+	// Sample the virtual start before fn runs. A manual-clock sleep can
+	// advance past the budget and return before this function is scheduled
+	// again. Recording startV after that sleep makes the overrun look like
+	// zero, so the deadline is missed (err nil, want phase deadline).
+	var startV time.Time
+	if clock != nil {
+		startV = clock.Now()
+	}
 	go func() {
 		defer close(fnDone)
 		defer func() {
@@ -101,17 +116,6 @@ func runPhased(label string, d vzcontract.PhaseDeadlines, phase time.Duration, c
 		}()
 		errc <- fn()
 	}()
-
-	var helpers sync.WaitGroup
-	pingc := make(chan error, 1)
-	phasec := make(chan error, 1)
-	stallc := make(chan error, 1)
-	stepc := make(chan error, 1)
-
-	var startV time.Time
-	if clock != nil {
-		startV = clock.Now()
-	}
 
 	helpers.Add(1)
 	go func() {
