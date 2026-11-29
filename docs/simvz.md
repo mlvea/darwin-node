@@ -169,6 +169,31 @@ scaled stall, and a guest crash.
 
 The shared suite lives in `pkg/vzcontract`. `go test ./pkg/runtime/simvz/ -run 'TestVZContract|TestVZTraceReplay'` runs it, including the JSONL corpus under `pkg/vzcontract/testdata/vz_traces`. How to run the same suite on a Mac Mini is `docs/vzcontract.md`.
 
+## Latency profile
+
+`Options.Profile` replays a JSONL latency histogram and an NSError
+catalog. `LoadLatencyProfile` reads it. Each phase stores p10, p50, p95,
+p99, and max. Replay sleeps the p50 on `Options.Clock`, so a manual clock
+advances logical time and the fuzzer does not wait. The phases are
+`clonefile`, `start_running`, `vsock_connect` (plus `refused_dials`
+ECONNREFUSED attempts that do not sleep), `adopt`, `stop_stopped`, and
+`stopped_xpc_exit`. The error catalog records `nserror_domain`,
+`nserror_code`, and `underlying_posix_errno`. Connect refusals use the
+catalog even when `ReplayErrors` is false. `ReplayErrors` is not in the
+file; a test sets it when Start should fail with the catalogued error.
+
+`testdata/latency_example.jsonl` is an example. Its `source` is `example`
+and the note says the numbers are a placeholder and were not measured.
+`Measured()` is true only for `source` `hardware`. Do not quote that file
+as a Mac Mini result.
+
+The same clock drives the lifecycle fuzzer's phase deadlines
+(`vzcontract.PhaseDeadlines`). A 5s wall-clock ping bounds control-plane
+calls. Cold boot (90s to vsock Ready) and StopVM (15s) are virtual-clock
+budgets. `NewManualClock` reports `Wall` 0, so those budgets fail a stuck
+or overrun step without sleeping the fuzzer. A hardware run reuses the
+same struct with a clock whose `Wall` is the identity.
+
 ## Not covered here
 
 SimVZ does not boot a `VZVirtualMachine`, does not call

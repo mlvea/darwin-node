@@ -1,0 +1,9 @@
+{"kind":"meta","source":"example","note":"synthetic placeholder for replay tests, not measured on hardware"}
+{"kind":"histogram","phase":"clonefile","p10":"1ms","p50":"2ms","p95":"4ms","p99":"8ms","max":"10ms"}
+{"kind":"histogram","phase":"start_running","p10":"5ms","p50":"10ms","p95":"20ms","p99":"40ms","max":"50ms"}
+{"kind":"histogram","phase":"vsock_connect","p10":"1ms","p50":"3ms","p95":"9ms","p99":"12ms","max":"15ms","refused_dials":3}
+{"kind":"histogram","phase":"adopt","p10":"1ms","p50":"2ms","p95":"3ms","p99":"4ms","max":"5ms"}
+{"kind":"histogram","phase":"stop_stopped","p10":"2ms","p50":"4ms","p95":"6ms","p99":"8ms","max":"10ms"}
+{"kind":"histogram","phase":"stopped_xpc_exit","p10":"1ms","p50":"2ms","p95":"3ms","p99":"4ms","max":"5ms"}
+{"kind":"error","phase":"start","nserror_domain":"VZErrorDomain","nserror_code":6,"underlying_posix_errno":"EAGAIN","name":"VZErrorVirtualMachineLimitExceeded"}
+{"kind":"error","phase":"connect","nserror_domain":"NSPOSIXErrorDomain","nserror_code":61,"underlying_posix_errno":"ECONNREFUSED","name":"ECONNREFUSED"}

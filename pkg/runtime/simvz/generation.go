@@ -121,6 +121,9 @@ func (m *machine) cleanupGen(ctx context.Context, g *generation) {
 		m.finishIfIdle()
 		return
 	}
+	// stopped_xpc_exit is the post-Stop cleanup lag. A nil profile sleeps
+	// nothing. Context cancellation must not skip the closes below.
+	_ = m.replayDelay(ctx, PhaseStoppedXPCExit)
 	res := m.detach(g)
 	if res.cancel != nil {
 		res.cancel()

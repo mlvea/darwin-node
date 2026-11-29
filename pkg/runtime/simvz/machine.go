@@ -42,6 +42,7 @@ type Runtime struct {
 
 	order     string
 	orderSeed int64
+	profile   *LatencyProfile
 	rng       *rand.Rand
 	rngMu     sync.Mutex
 	gateMu    sync.Mutex
@@ -68,6 +69,7 @@ func New(opts Options) *Runtime {
 		max:        opts.maxRunning(),
 		idle:       idleWall(clock),
 		failLeft:   faults.FailStart,
+		profile:    opts.Profile,
 	}
 	rt.initOrder(opts)
 	return rt
@@ -173,6 +175,7 @@ type machine struct {
 
 	events       []traceEvent
 	agentReady   bool
+	refusedLeft  int
 	flow         *flowGroup
 	dgramLeft    int
 	snapshotPath string

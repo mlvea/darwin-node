@@ -32,6 +32,13 @@ func (m *machine) Connect(ctx context.Context) (net.Conn, error) {
 		m.finishConnect(ctx, err)
 		return nil, err
 	}
+	if err, refused := m.takeRefused(); refused {
+		m.finishConnect(ctx, err)
+		return nil, err
+	}
+	if err := m.replayDelay(ctx, PhaseVsockConnect); err != nil {
+		return nil, err
+	}
 	if err := m.clock.Sleep(ctx, m.faults.ConnectDelay); err != nil {
 		return nil, err
 	}
@@ -171,6 +178,12 @@ func (m *machine) DialAgent(ctx context.Context) (*guest.Client, error) {
 		return nil, &StateError{Op: "dial", State: st}
 	}
 	m.mu.Unlock()
+	if err, refused := m.takeRefused(); refused {
+		return nil, err
+	}
+	if err := m.replayDelay(ctx, PhaseVsockConnect); err != nil {
+		return nil, err
+	}
 	if m.faults.ConnectDelay > 0 {
 		if err := m.clock.Sleep(ctx, m.faults.ConnectDelay); err != nil {
 			return nil, err
