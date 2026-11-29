@@ -212,6 +212,12 @@ func (e *Engine) hostRebootSettlement(uid string) (reason, message string, ok bo
 	return ReasonHostRebooted, hostRebootMessage, true
 }
 
+// startedLedgerWrite writes <cache>/pods/<uid>/started. The start
+// goroutine calls it after the pod is already Running. Tests hold the
+// write open: CreateTemp's .started-* is the directory entry macOS
+// TempDir RemoveAll reports as "directory not empty".
+var startedLedgerWrite = supervisor.WriteStartedLedger
+
 // recordRunningHostBoots writes the current host boot into each Running
 // pod's started ledger. The file outlives /var/run, so the next process
 // can tell a host reboot from a supervisor socket that is briefly down.
@@ -229,6 +235,13 @@ func (e *Engine) recordRunningHostBoots() {
 		recs = append(recs, rec)
 	}
 	e.mu.RUnlock()
+	// Hold the directory lock across the phase check and the write.
+	// Delete sets a terminal phase before it removes the directory, then
+	// takes this same lock. A check outside the lock lets the write
+	// MkdirAll a pod Delete has already removed, so Close still sees the
+	// directory and TempDir RemoveAll returns "directory not empty".
+	e.podDirMu.Lock()
+	defer e.podDirMu.Unlock()
 	for _, rec := range recs {
 		if rec == nil {
 			continue
@@ -246,7 +259,7 @@ func (e *Engine) recordRunningHostBoots() {
 		}
 		dir := filepath.Join(e.cfg.CacheDir, "pods", uid)
 		led := supervisor.StartedLedger{PodUID: uid, HostBoot: boot}
-		if err := supervisor.WriteStartedLedger(dir, led); err != nil {
+		if err := startedLedgerWrite(dir, led); err != nil {
 			if os.IsNotExist(err) {
 				continue
 			}

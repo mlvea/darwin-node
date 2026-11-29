@@ -5,7 +5,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -35,6 +38,152 @@ func TestWorkloadStartRecordsHostBoot(t *testing.T) {
 	led := waitStartedLedger(t, e.cfg.CacheDir, "uid-boot")
 	if led.ID != "boot-now" || led.Sec != 1700000100 || led.Usec != 7 || led.PodUID != "uid-boot" {
 		t.Fatalf("ledger %+v", led)
+	}
+}
+
+// TestStartedLedgerWriteRacesPodDirRemoval is the macOS failure where
+// Close still sees the pod directory and TempDir RemoveAll reports
+// "directory not empty". Running is visible before the ledger write
+// creates .started-*. A concurrent removal can unlink the earlier
+// entries, then rmdir sees that new file.
+func TestStartedLedgerWriteRacesPodDirRemoval(t *testing.T) {
+	restoreBoot := supervisor.TestingSetHostBoot(func() (supervisor.HostBoot, error) {
+		return supervisor.HostBoot{ID: "boot-race", Sec: 42, Usec: 1}, nil
+	})
+	t.Cleanup(restoreBoot)
+
+	e := testEngine(t)
+	t.Cleanup(func() { _ = e.Close() })
+
+	entered := make(chan struct{})
+	emptied := make(chan struct{})
+	created := make(chan struct{})
+	release := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var once sync.Once
+	prev := startedLedgerWrite
+	startedLedgerWrite = func(dir string, led supervisor.StartedLedger) error {
+		var pauseErr error
+		once.Do(func() {
+			pauseErr = holdStartedLedgerFile(ctx, dir, entered, emptied, created, release)
+		})
+		if pauseErr != nil {
+			return pauseErr
+		}
+		return prev(dir, led)
+	}
+	t.Cleanup(func() { startedLedgerWrite = prev })
+
+	if err := e.Create(context.Background(), samplePod("b", "u-ncpu-b"), Credentials{}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("start goroutine did not reach the started-ledger write")
+	}
+	got, err := e.Get("default", "b")
+	if err != nil || got.Status.Phase != corev1.PodRunning {
+		phase := corev1.PodPhase("")
+		if got != nil {
+			phase = got.Status.Phase
+		}
+		t.Fatalf("phase while the ledger write is in progress: %v %s", err, phase)
+	}
+
+	podDir := filepath.Join(e.cfg.CacheDir, "pods", "u-ncpu-b")
+	removePodDirEntries(t, podDir)
+
+	closed := make(chan struct{})
+	go func() {
+		_ = e.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+		t.Fatal("Close returned while the started-ledger write was still blocked")
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	close(emptied)
+	select {
+	case <-created:
+	case <-time.After(5 * time.Second):
+		t.Fatal(".started-* was not created")
+	}
+	ents, err := os.ReadDir(podDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	open := false
+	for _, ent := range ents {
+		names = append(names, ent.Name())
+		if strings.HasPrefix(ent.Name(), ".started-") {
+			open = true
+		}
+	}
+	if !open {
+		t.Fatalf("pod dir entries %q, want .started-*", names)
+	}
+	if err := os.Remove(podDir); !errors.Is(err, syscall.ENOTEMPTY) {
+		t.Fatalf("rmdir while .started-* exists: %v, want directory not empty", err)
+	}
+
+	close(release)
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return after the ledger file was closed")
+	}
+	if _, err := os.Stat(podDir); !os.IsNotExist(err) {
+		t.Fatalf("pod dir after Close: %v", err)
+	}
+}
+
+// holdStartedLedgerFile is the start goroutine's ledger write. It reports
+// that Running is already published, waits until the pod directory has
+// been emptied, then creates .started-* and holds the fd until release.
+// Cancelling ctx unblocks a failed test so Close can join the goroutine.
+func holdStartedLedgerFile(ctx context.Context, dir string, entered, emptied, created, release chan struct{}) error {
+	close(entered)
+	select {
+	case <-emptied:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	f, err := os.CreateTemp(dir, ".started-*")
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err := f.Write([]byte("{}\n")); err != nil {
+		return err
+	}
+	close(created)
+	select {
+	case <-release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func removePodDirEntries(t *testing.T, dir string) {
+	t.Helper()
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ents) == 0 {
+		t.Fatal("pod dir was empty before the ledger write")
+	}
+	for _, ent := range ents {
+		if err := os.RemoveAll(filepath.Join(dir, ent.Name())); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
