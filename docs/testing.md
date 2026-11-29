@@ -130,10 +130,13 @@ Recover tests in `pkg/runtime/supervised/host_reboot_test.go` are
 `TestHostRebootRestartsAlwaysPodOnce`, and
 `TestLegacyLedgerKeepsNodeRestarted` in `pkg/engine` cover the skip, the
 one-restart credit, and a `{}` ledger. The reboot settlement returns
-without waiting out the five-minute dead-man. A real Mac Mini reboot is
-hardware-pending. The ledger, Recover, and launchd rules are in
-[host-reboot.md](host-reboot.md). That note does not include the
-numbered shutdown checklist.
+without waiting out the five-minute dead-man.
+`TestHostRebootFailsNeverPodsWithoutDial` finishes that settlement in
+under one second of wall time and does not advance its fake clock.
+There is no 3-second sleep in the process. The numbered Mac Mini
+checklist, including the 3-second observation window and the rule that
+`SweepStaleSlotJobs` runs only when `--vm-supervisor=on`, is in
+[host-reboot.md](host-reboot.md). A real reboot is hardware-pending.
 
 Stop budgets are grace plus 10s in the supervisor and grace plus 12s in
 the node-agent (`pkg/supervisor/stop_deadline_test.go`,
@@ -299,8 +302,8 @@ that gate. They do not mark it done. The fault-free
 `pkg/provider/testdata/fuzz/node_lifecycle_hardware.jsonl`
 (`TestNodeLifecycleHardwareReplay`, `darwin && arm64`). That run is
 hardware-pending. See [FuzzNodeLifecycle](#fuzznodelifecycle).
-The Mac Mini host-reboot procedure is hardware-pending; the rules are
-in [host-reboot.md](host-reboot.md).
+The Mac Mini host-reboot procedure is the numbered checklist in
+[host-reboot.md](host-reboot.md). It is hardware-pending.
 
 The virtio-fs read-only bit on a named cache is set in unit tests. A
 booted macOS guest has not been used to confirm the guest cannot write
@@ -328,6 +331,27 @@ helper detects missing entitlements:
 
 `make test` runs unit tests including clonefile on Darwin. It does **not**
 boot a VM.
+
+## Memory budget, serial log, pod clone, VZ trace
+
+These are covered in-process. They do not boot a `VZVirtualMachine`.
+
+| What | Tests |
+|---|---|
+| Default reservation `12Gi`, slot cap `18Gi`, `12Gi + 2×18Gi` fits 48Gi and exceeds 32Gi | `TestDefaultMemoryBudgetFits48GiHost`, `TestMemoryBudgetRejectsWhenReservePlusTwoCapsExceedsRAM`, `TestSlotMemoryCapEnv`, `TestValidateUsesPhysicalMemoryReader` in `pkg/config` |
+| Capacity stays physical RAM; allocatable on a 48Gi host is 36Gi. Empty guest request is 4Gi. A request above 18Gi is rejected | `TestCapacityReflectsTwelveGiReservation`, `TestAdmitGuestMemorySlotCap` in `pkg/node`. `TestAdmissionRejectsGuestMemoryAboveSlotCap` in `pkg/provider` rejects with `VMBudgetExceeded` before a VM starts |
+| Per-file clone, symlink refusal, `ENOTSUP` with no full copy, partial directory removed. A directory source is refused by `refuseCloneSource` | `TestCloneOverlayClonesFilesIndividually`, `TestCloneOverlayRefusesSymlinkSource`, `TestCloneOverlayENOTSUPDoesNotCopy`, `TestCloneOverlayRemovesPartialPodDir` in `pkg/image` |
+| `serial.log` mode 0600, rotation at 16 MiB, copy wait unblocks after the read end is closed | `TestSerialLogRotatesAndStaysPrivate`, `TestSerialCopyWritesGuestBytes`, `TestSerialCopyCloseUnblocksWhenWriteEndStaysOpen` in `pkg/runtime/vz` |
+| Trace file mode 0600, exclusive create, token redacted, `ParseHWTrace` plus `CheckTransitions` on a scripted factory. A path that cannot be opened fails `Create` | `TestTraceRecorderMatchesHWSchema`, `TestNewOpensTraceAndCreateReportsOpenError` in `pkg/runtime/vz` |
+
+`CheckTransitions` actions are `start`, `stop`, `pause`, `resume`, and
+`save`. A `request_stop` transition is outside that set.
+`ParseHWTrace` accepts `source: hardware` and does not read `mono_ns`.
+The recorder stamps a strictly increasing `mono_ns`. Guest bytes in
+`serial.log`, and a hardware trace whose callback order matches the
+framework on that run, are the procedures in
+[HARDWARE_VALIDATION.md](HARDWARE_VALIDATION.md) and
+[hardware-gate.md](hardware-gate.md).
 
 ## End-to-end (self-hosted Mac)
 

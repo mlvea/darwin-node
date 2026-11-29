@@ -359,7 +359,11 @@ See [docs/scheduling.md](docs/scheduling.md).
 | Warm VM pool: pods adopt a pre-booted guest | `--warm-slots`, `--warm-image` | [docs/warm-pool.md](docs/warm-pool.md) |
 | Cache volumes that outlive a successful pod (CoW restore; write-back is opt-in) | `cache.darwin.node/<name>: <guest-path>` plus `cache-write.darwin.node/<name>: "true"` and `--cache-writers` | [docs/cache-volumes.md](docs/cache-volumes.md) |
 | Interactive exec, `logs -f` | `kubectl exec -it`, `kubectl logs -f`. `kubectl attach` returns an error and does not start a shell | [docs/architecture.md](docs/architecture.md) |
-| Break-glass serial console | `--serial-console`, then `darwin-node console -n <ns> -p <pod>` | [docs/console.md](docs/console.md) |
+| Break-glass serial console | `--serial-console`, then `darwin-node console -n <ns> -p <pod>`. Separate from the per-VM `serial.log` | [docs/console.md](docs/console.md) |
+| Host memory reservation | `--reserved-memory` default `12Gi`, `--slot-memory-cap` default `18Gi`. Capacity stays physical RAM; allocatable is capacity minus the reservation | [docs/memory-reservation.md](docs/memory-reservation.md) |
+| Per-VM serial log | Every darwin/arm64 vz VM copies guest output to `<cache>/pods/<uid>/serial.log` (mode 0600, rotated at 16 MiB) | [docs/HARDWARE_VALIDATION.md](docs/HARDWARE_VALIDATION.md) |
+| Pod disk clone | `disk.img` and `aux.img` are cloned one file at a time. On darwin, `clonefile` `ENOTSUP` returns an error that refuses a full copy | [docs/pod-disk-clone.md](docs/pod-disk-clone.md) |
+| VZ transition trace (off unless set) | `--vz-trace-out` / `DARWIN_NODE_VZ_TRACE_OUT`, mode 0600. The agent token is redacted. The file leaves framework callback order unlabeled | [docs/vz-trace.md](docs/vz-trace.md) |
 | Delta image updates | `darwin-image delta-create` / `delta-apply` | [docs/delta-images.md](docs/delta-images.md) |
 | Debug snapshot without a cluster | `darwin-node debug-dump -o debug-snapshot.json` | [docs/testing.md](docs/testing.md) |
 | Per-VM supervisor (default off) | `--vm-supervisor=on`, `--role=supervisor --slot=N` | [docs/vm-supervisor.md](docs/vm-supervisor.md) |
@@ -403,11 +407,13 @@ have no environment variable.
 | `--standalone` | – | `false` | Run the engine without joining a cluster (dev) |
 | `--max-vms` | `DARWIN_NODE_MAX_VMS` | `2` | Concurrent VMs, 1 or 2 |
 | `--reserved-cpu` | `DARWIN_NODE_RESERVED_CPU` | `2` | Host CPUs withheld from Allocatable (`500m` is half a CPU) |
-| `--reserved-memory` | `DARWIN_NODE_RESERVED_MEMORY` | `4Gi` | Host memory withheld from Allocatable |
+| `--reserved-memory` | `DARWIN_NODE_RESERVED_MEMORY` | `12Gi` | Host memory withheld from Allocatable. Previously `4Gi`. On a 48Gi host, allocatable memory is 36Gi. Capacity stays physical RAM (`hw.memsize`) |
+| `--slot-memory-cap` | `DARWIN_NODE_SLOT_MEMORY_CAP` | `18Gi` | Maximum guest RAM for one VM. Must be positive. On darwin, startup refuses when reserved memory + 2×this cap exceeds `hw.memsize`. Equality is allowed. The 2 is the two VM slots, not `--max-vms` |
+| `--vz-trace-out` | `DARWIN_NODE_VZ_TRACE_OUT` | empty (off) | Exclusive mode-0600 JSONL of Virtualization.framework transitions at the vz boundary. An empty variable turns the recorder off. A failed open fails `Create`. A later write error does not fail `Start` or `Stop` |
 | `--reserved-ephemeral` | `DARWIN_NODE_RESERVED_EPHEMERAL` | `20Gi` | Host ephemeral-storage withheld from Allocatable |
 | `--warm-slots` | `DARWIN_NODE_WARM_SLOTS` | `0` | Pre-booted idle VMs kept in free slots (0–2) |
 | `--warm-image` | `DARWIN_NODE_WARM_IMAGE` | most recently used | Image pre-booted into warm slots |
-| `--serial-console` | `DARWIN_NODE_SERIAL_CONSOLE` | `false` | Attach a serial port for `darwin-node console` |
+| `--serial-console` | `DARWIN_NODE_SERIAL_CONSOLE` | `false` | Interactive serial port for `darwin-node console`. The per-VM `serial.log` is attached on every darwin/arm64 vz VM whether this flag is set or left off |
 | `--shutdown-grace-period` | `DARWIN_NODE_SHUTDOWN_GRACE` | `60s` | Total budget for draining pods on SIGTERM/SIGINT |
 | `--network-mode` | `DARWIN_NODE_NETWORK_MODE` | `nat` | `nat` or `bridged`. `disabled` passes validation and the VM still gets a NAT device unless the mode is `bridged` with an interface |
 | `--bridge-interface` | `DARWIN_NODE_BRIDGE_INTERFACE` (or `VZ_BRIDGE_INTERFACE` when the `DARWIN_NODE_` variable is empty) | empty | Host interface; required for bridged mode. Setting it while the mode is `nat` selects bridged |
@@ -436,6 +442,29 @@ have no environment variable.
 | `--image-gc-high-threshold` / `--image-gc-low-threshold` | `DARWIN_NODE_IMAGE_GC_{HIGH,LOW}_THRESHOLD` | `85` / `80` | Disk usage (%) at which GC starts and stops |
 | `--image-gc-interval` | `DARWIN_NODE_IMAGE_GC_INTERVAL` | `5m` | How often GC runs |
 | `--metrics-address` | `DARWIN_NODE_METRICS_ADDRESS` | `127.0.0.1:9102` | Prometheus `/metrics`. `off`, `disabled`, `-`, or empty disables it. An unset variable keeps the default |
+
+`--reserved-memory` and `--slot-memory-cap` are registered by
+`registerHardwareFlags`, which `buildCommand` calls after `MergeEnv`.
+A host smaller than 48Gi must lower one or both, or `Validate` refuses
+to start: the check is `reserved + 2 × slot cap` against `hw.memsize`.
+Admission rejects a container-0 memory request above the slot cap with
+`VMBudgetExceeded` before the allocatable check. An empty container-0
+request is still 4Gi, and a request under 512Mi is raised to 512Mi.
+Sidecar requests do not increase that guest RAM. Detail:
+[docs/memory-reservation.md](docs/memory-reservation.md).
+
+`image.CloneOverlay` creates the pod directory at mode 0700 and
+`clonefile(2)`s `disk.img` and `aux.img` individually. A symlink or
+directory source is refused. On darwin, `ENOTSUP` is returned with an
+error that says a full copy was refused. Non-darwin still byte-copies
+through `internal/clonefile.File`. A failure removes the directory this
+call created. Detail: [docs/pod-disk-clone.md](docs/pod-disk-clone.md).
+
+The vz trace recorder stays off until `--vz-trace-out` or
+`DARWIN_NODE_VZ_TRACE_OUT` is set. It opens the JSONL file exclusively
+at mode 0600, redacts the agent token, and appends `completion_handler`
+after the `state_change` notifications this process drained. It leaves
+`order` unset. Detail: [docs/vz-trace.md](docs/vz-trace.md).
 
 Per-VM supervisor. Default `off` leaves today's in-process VMs in place.
 With the flag on, engine startup calls the adapter's `Recover` and

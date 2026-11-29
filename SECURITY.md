@@ -165,6 +165,35 @@ tab and choose **Report a vulnerability**.
   clone. Image `machineIdData` is left unused. A missing, empty, or
   symlink golden aux fails closed. There is no vmgenid on restore.
   See [docs/vm-identity.md](docs/vm-identity.md).
+- Pod `disk.img` and `aux.img` are cloned one file at a time into a
+  mode-0700 directory. A symlink or directory source is refused. On
+  darwin, `clonefile` `ENOTSUP` returns an error that says a full copy
+  was refused. Non-darwin byte-copies through `internal/clonefile.File`.
+  A failure removes the directory that call created. See
+  [docs/pod-disk-clone.md](docs/pod-disk-clone.md).
+- Every darwin/arm64 vz VM copies guest serial output to
+  `<cache>/pods/<uid>/serial.log` (mode 0600, one rotated generation
+  `serial.log.1` at 16 MiB, also mode 0600). Those bytes are guest
+  console output on the host disk. `--serial-console` remains the
+  separate interactive port for `darwin-node console`. `Stop` waits at
+  most 2 seconds for the copy, then closes the read end. Confirming
+  that a real guest's firmware or kernel bytes land in the file is
+  hardware-pending. See
+  [docs/HARDWARE_VALIDATION.md](docs/HARDWARE_VALIDATION.md).
+- `--vz-trace-out` (`DARWIN_NODE_VZ_TRACE_OUT`) is off unless set. The
+  JSONL file is mode 0600 and opened exclusively. The guest agent token
+  is replaced with `[redacted]`. A failed open fails `Create`. A later
+  write error does not fail `Start` or `Stop`. The recorder appends
+  `completion_handler` after the `state_change` notifications this
+  process drained and leaves `order` unset. See
+  [docs/vz-trace.md](docs/vz-trace.md).
+- The default host reservation is `12Gi` (`--reserved-memory`,
+  previously `4Gi`) and the per-slot guest cap is `18Gi`
+  (`--slot-memory-cap`). On darwin the process refuses to start when
+  reserved memory plus twice the slot cap exceeds `hw.memsize`.
+  Equality is allowed. That check adds no privilege. A host smaller
+  than 48Gi has to lower one or both values. See
+  [docs/memory-reservation.md](docs/memory-reservation.md).
 - The node always publishes `darwin.node/os=macos:NoSchedule`, including
   with `--disable-taint`. The label stays `kubernetes.io/os=darwin`.
   Container 0 is admitted by repository name. A custom name needs

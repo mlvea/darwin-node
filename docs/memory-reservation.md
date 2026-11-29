@@ -12,9 +12,9 @@ Node capacity memory is the physical host RAM. Allocatable memory is capacity mi
 
 ## Admission
 
-CreatePod reads container 0's memory request. An empty request is 4 GiB. The floor is 512 MiB. Sidecar requests share that one guest; they do not add host RAM.
+CreatePod reads container 0's memory request. An empty request is 4 GiB. The floor is 512 MiB. Sidecar requests share that one guest; they do not add host RAM. `engine.VMResources` sizes the VM from container 0 only.
 
-A request above `--slot-memory-cap` is rejected with reason `VMBudgetExceeded` before the allocatable check. 20 GiB is over the default cap even though it is under 36 GiB allocatable.
+A request above `--slot-memory-cap` is rejected with reason `VMBudgetExceeded` before the allocatable check. 20 GiB is over the default cap even though it is under 36 GiB allocatable. The allocatable comparison that runs after the cap still sums every container's memory request, including sidecars, the same way the one-VM budget already did. A large sidecar request can fail that later check without changing the guest size.
 
 ## Flags and environment
 
@@ -31,4 +31,4 @@ Precedence matches the rest of the process: defaults, then environment, then an 
 
 On darwin, startup reads `hw.memsize` and refuses to start when `reserved + 2 × slot cap` is greater than that value. Equality is allowed. The `2` is the two VM slots, not `--max-vms`.
 
-Hosts smaller than 48 GiB, including macOS CI runners, must lower one or both values. A process that cannot read physical RAM (non-darwin) skips the comparison.
+Hosts smaller than 48 GiB must lower one or both values. A process that cannot read physical RAM (non-darwin) skips the comparison.

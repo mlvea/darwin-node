@@ -21,10 +21,12 @@ Every line has `mono_ns`, monotonic nanoseconds since the file was opened.
 
 `Start` is action `start`. `Stop` is action `stop`. A graceful `RequestStop` is action `request_stop`.
 
+`vzcontract.ParseHWTrace` accepts the file when the first record is `meta` and `source` is `hardware` (or `example`). It does not read `mono_ns`. The recorder's `stamp` writes a strictly increasing `mono_ns`, and a hardware check reads that field from the file. `vzcontract.CheckTransitions` replays each transition and rejected line against a `Factory`. Its actions are `start`, `stop`, `pause`, `resume`, and `save`. A `request_stop` transition is outside that set: `doAction` returns `unknown action`. Those lines are best-effort records of `RequestStop`.
+
 ## Secrets
 
 The guest agent token is registered with the recorder and replaced with `[redacted]` in every string field. The file does not get a header that contains host configuration.
 
 ## What this file does not prove
 
-The callback order relative to the framework completion handler is best-effort. The trace does not set `order` to `kvo_before_stop_completion` or `stop_completion_before_kvo`. A hardware run has to confirm that interleaving. See the pull request's Hardware-pending section for the procedure.
+The callback order relative to the framework completion handler is what this process observed. `observe` appends `completion_handler` after the `state_change` notifications it drained, and it does not set `order` to `kvo_before_stop_completion` or `stop_completion_before_kvo`. A framework that runs the completion handler before KVO will not appear in that order in this file. The hardware procedure compares the recorded sequence with the callbacks from the same run. See [HARDWARE_VALIDATION.md](HARDWARE_VALIDATION.md).

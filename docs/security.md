@@ -50,6 +50,25 @@
   applies when `--listen-address` is omitted. An explicit flag wins,
   including the `--listen-address` in the stock launchd plist. A value
   `MergeEnv` cannot parse is an error before that flag is read.
+- Every darwin/arm64 vz VM copies guest serial output to
+  `<cache>/pods/<uid>/serial.log` (mode 0600). One rotated generation,
+  `serial.log.1`, is kept at 16 MiB and is also mode 0600. Those bytes
+  are guest console output on the host disk. `--serial-console` remains
+  the interactive port for `darwin-node console`. `Stop` waits at most
+  2 seconds for the copy, then closes the read end. Confirming firmware
+  or kernel bytes from a real guest is hardware-pending. See
+  [HARDWARE_VALIDATION.md](HARDWARE_VALIDATION.md).
+- `--vz-trace-out` (`DARWIN_NODE_VZ_TRACE_OUT`) is off unless set. The
+  file is mode 0600 and opened with `O_EXCL`. The guest agent token is
+  replaced with `[redacted]`. A failed open fails `Create`. A later
+  write error does not fail `Start` or `Stop`. The recorder appends
+  `completion_handler` after the `state_change` notifications this
+  process drained and leaves `order` unset. See
+  [vz-trace.md](vz-trace.md).
+- Pod overlay directories are mode 0700. `disk.img` and `aux.img` are
+  cloned one file at a time. A symlink or directory source is refused.
+  On darwin, `clonefile` `ENOTSUP` returns an error that says a full
+  copy was refused. See [pod-disk-clone.md](pod-disk-clone.md).
 
 ## API-server auth test
 
@@ -418,7 +437,12 @@ manifest. It has not been applied to a live API server.
   another pod's overlay cannot be named as `image`. `--standalone` still
   boots a local bake. A symlink in an image directory (the directory
   itself, `disk.img`, or `aux.img`) is rejected, and clonefile does not
-  follow a symlink.
+  follow a symlink. `image.CloneOverlay` creates the pod directory with
+  `mkdir` at mode 0700 and `clonefile(2)` of `disk.img` and `aux.img`
+  individually. It does not clone the directory. On darwin, `ENOTSUP`
+  returns an error that says a full copy was refused. Non-darwin
+  byte-copies through `internal/clonefile.File`. A failure removes the
+  directory this call created. See [pod-disk-clone.md](pod-disk-clone.md).
 - Pull authenticates with dockerconfigjson from the pod's pull secrets.
   The entry is chosen by registry host, using the kubelet docker-config
   rules (host and port, path prefix, `*` in a host label, `/v1/` and
