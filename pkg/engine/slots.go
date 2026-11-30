@@ -134,10 +134,14 @@ func (e *Engine) authorizeWarmAdopt(ctx context.Context, ref string, creds Crede
 		}
 		return nil
 	}
-	if _, err := image.LoadCommitted(image.CacheDir(e.cfg.CacheDir, ref)); err != nil {
+	img, err := image.LoadCommitted(image.CacheDir(e.cfg.CacheDir, ref))
+	if err != nil {
 		return nil
 	}
-	return e.authorizeCached(ctx, ref, creds.Pull)
+	if err := e.authorizeCached(ctx, ref, creds.Pull); err != nil {
+		return err
+	}
+	return e.verifyCachedImage(ctx, ref, creds.Pull, img.Dir)
 }
 
 func (e *Engine) rotateWarmToken(entry *warmEntry) (string, error) {

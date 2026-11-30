@@ -476,6 +476,8 @@ manifest. It has not been applied to a live API server.
   `application/vnd.agoda.macosvz.disk.image.v1` is accepted on read) or
   by the layer title `disk.img`. A pull that does not materialize
   `disk.img` fails. The name check above is not that media-type check.
+- Image signature checks are opt-in. With no policy file the node still
+  pulls any image admission allowed. See [image-signing.md](image-signing.md).
 
 ## Projected service account tokens
 

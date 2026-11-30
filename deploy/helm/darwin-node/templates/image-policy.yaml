@@ -1,0 +1,12 @@
+{{- if .Values.imagePolicy.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.imagePolicy.name }}
+  labels:
+    app.kubernetes.io/name: darwin-node
+  annotations:
+    darwin.node/mount-path: {{ printf "%q" .Values.imagePolicy.mountPath }}
+data:
+  policy.yaml: {{ printf "%q" .Values.imagePolicy.policy }}
+{{- end }}

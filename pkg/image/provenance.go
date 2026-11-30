@@ -22,6 +22,12 @@ const ProvenanceFile = "provenance.json"
 type Provenance struct {
 	Files map[string]string `json:"files"`
 	Sizes map[string]int64  `json:"sizes,omitempty"`
+	// ManifestDigest is the OCI manifest the files were pulled from.
+	// A configured image policy re-checks a signature over this digest
+	// on every cache hit, so a later key rotation cannot be skipped by
+	// a tree that was signed under a key that has since been removed.
+	// Empty means the cache was written before the digest was recorded.
+	ManifestDigest string `json:"manifestDigest,omitempty"`
 }
 
 func (p Provenance) digestFor(name string) (ocidigest.Digest, bool) {

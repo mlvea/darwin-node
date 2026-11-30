@@ -229,6 +229,7 @@ func configurePuller(m *image.Manager, cfg config.Config) {
 	m.MaxImageBytes = cfg.MaxImageBytes
 	m.MaxCompressedBytes = cfg.MaxImageCompressedBytes
 	m.DiskHeadroom = cfg.ImageDiskHeadroom
+	configureImagePolicy(m, cfg)
 }
 
 func (e *Engine) Slots() *capacity.Slots { return e.slots }

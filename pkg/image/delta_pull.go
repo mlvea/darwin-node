@@ -79,7 +79,7 @@ func findDeltaLayerLimited(nodes []ocispec.Descriptor, maxDeclared int64) (info 
 // pull stack, or whose manifest is itself a delta is rejected before another
 // pull starts. A delta of a delta would otherwise recurse until the caller
 // gave up, and the pod would keep its VM slot the whole time.
-func (m *Manager) pullDeltaArtifact(ctx context.Context, ref, destDir string, info *deltaLayerInfo, creds RegistryCreds, stack map[string]struct{}) (LocalImage, error) {
+func (m *Manager) pullDeltaArtifact(ctx context.Context, ref, destDir string, info *deltaLayerInfo, creds RegistryCreds, stack map[string]struct{}, manifestDigest string) (LocalImage, error) {
 	fail := func(err error) (LocalImage, error) {
 		_ = os.RemoveAll(destDir)
 		_ = os.RemoveAll(destDir + ".applied")
@@ -184,6 +184,7 @@ func (m *Manager) pullDeltaArtifact(ctx context.Context, ref, destDir string, in
 	if err := completeProvenanceCtx(ctx, destDir, &prov); err != nil {
 		return LocalImage{}, fmt.Errorf("provenance after apply: %w", err)
 	}
+	prov.ManifestDigest = manifestDigest
 	if err := WriteProvenance(destDir, prov); err != nil {
 		return LocalImage{}, err
 	}

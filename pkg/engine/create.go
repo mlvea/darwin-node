@@ -246,7 +246,7 @@ func (e *Engine) start(ctx context.Context, rec *podRecord, creds Credentials) {
 		})
 		if err != nil {
 			if ctx.Err() == nil {
-				e.fail(rec, err)
+				e.failImagePull(rec, err)
 			}
 			return
 		}

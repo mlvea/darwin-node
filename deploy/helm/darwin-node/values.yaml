@@ -29,6 +29,15 @@ admission:
   podProfilePolicy:
     enabled: false
 
+# Optional image trust policy. Default off. The agent runs on the Mac
+# via launchd, not as a pod, so this ConfigMap is not mounted. Copy
+# policy.yaml to mountPath and pass --image-policy.
+imagePolicy:
+  enabled: false
+  name: darwin-node-image-policy
+  mountPath: /etc/darwin-node/image-policy.yaml
+  policy: ""
+
 rbac:
   # node: authenticate as system:node:<nodename> in group system:nodes.
   # The Node authorizer and NodeRestriction then scope Secret, ConfigMap,
