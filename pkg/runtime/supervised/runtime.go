@@ -28,6 +28,10 @@ type Options struct {
 	Deadman   time.Duration
 	Slots     int
 	LogLevel  string
+	// UserspaceNetwork appends --vm-network=userspace to the supervisor
+	// command. Launchd does not inherit the agent environment, so the
+	// flag has to be an argument. Empty leaves the supervisor on NAT.
+	UserspaceNetwork bool
 	// StateDir is the persistent pod root, usually <cache>/pods.
 	// Recover reads <StateDir>/<uid>/started and does not dial when
 	// every recorded host boot differs from this one. Empty leaves
@@ -215,7 +219,7 @@ func (r *Runtime) supervisorArgs(slot int) []string {
 	if rt == "" {
 		rt = types.RuntimeVZ
 	}
-	return []string{
+	args := []string{
 		"--role=supervisor",
 		fmt.Sprintf("--slot=%d", slot),
 		"--runtime=" + string(rt),
@@ -223,4 +227,8 @@ func (r *Runtime) supervisorArgs(slot int) []string {
 		"--vm-supervisor-deadman=" + r.Deadman.String(),
 		"--log-level=" + level,
 	}
+	if r.UserspaceNetwork {
+		args = append(args, "--vm-network=userspace")
+	}
+	return args
 }

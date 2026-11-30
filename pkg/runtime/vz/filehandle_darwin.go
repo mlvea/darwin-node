@@ -41,17 +41,17 @@ func (n *nicFiles) Close() {
 	})
 }
 
-func newFileHandleAttachment() (*nicFiles, vz.NetworkDeviceAttachment, error) {
+func newFileHandleAttachment(snd, rcv int) (*nicFiles, vz.NetworkDeviceAttachment, error) {
 	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_DGRAM, 0)
 	if err != nil {
 		return nil, nil, err
 	}
 	unix.CloseOnExec(fds[0])
 	unix.CloseOnExec(fds[1])
-	// The host end is what the agent reads. SO_RCVBUF must be at least
-	// twice SO_SNDBUF or the framework drops frames. 1MiB is 4x 256KiB.
-	const snd = 256 * 1024
-	const rcv = 1024 * 1024
+	// The host end is what the agent reads, unless --vm-network=userspace
+	// is on: then the supervisor's gateway is the only reader. SO_RCVBUF
+	// must be at least twice SO_SNDBUF or the framework drops frames.
+	// The default pair is 256KiB/1MiB. Userspace asks for 4MiB/4MiB.
 	for _, fd := range fds {
 		if err := unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_SNDBUF, snd); err != nil {
 			_ = unix.Close(fds[0])

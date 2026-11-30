@@ -133,4 +133,5 @@ func clearSupervisorEnv(t *testing.T) {
 	t.Setenv("DARWIN_NODE_VM_SUPERVISOR_RUN_DIR", "")
 	t.Setenv("DARWIN_NODE_VM_SUPERVISOR_DEADMAN", "")
 	t.Setenv("DARWIN_NODE_VM_SUPERVISOR_SPAWN", "")
+	t.Setenv("DARWIN_NODE_VM_NETWORK", "")
 }

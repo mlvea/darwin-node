@@ -28,7 +28,7 @@ func registerSupervisorFlags(cmd *cobra.Command, sup *dnconfig.Supervisor) {
 // runSupervisor is `darwin-node --role=supervisor`. It serves one slot and
 // returns nil after the VM stops so launchd does not restart a clean exit.
 func runSupervisor(ctx context.Context, cfg dnconfig.Config, sup dnconfig.Supervisor) error {
-	rt, err := supervisorRuntime(cfg)
+	rt, err := supervisorRuntime(cfg, dnconfig.VMNetworkFrom(ctx).Userspace())
 	if err != nil {
 		return err
 	}
@@ -44,11 +44,15 @@ func runSupervisor(ctx context.Context, cfg dnconfig.Config, sup dnconfig.Superv
 // supervisorRuntime is the VM backend inside the supervisor process.
 // It is not wrapped in the metrics meter: that wrapper hides the optional
 // pause and channel methods this process has to serve.
-func supervisorRuntime(cfg dnconfig.Config) (runtime.Runtime, error) {
+func supervisorRuntime(cfg dnconfig.Config, userspace bool) (runtime.Runtime, error) {
 	if cfg.Runtime == types.RuntimeFake {
 		rt := fake.New()
 		rt.SetBridgeGuest(true)
 		return rt, nil
 	}
-	return vzrt.New(vzRuntimeOptions(cfg, true)), nil
+	rt := vzrt.New(vzRuntimeOptions(cfg, true))
+	if userspace {
+		rt.SetUserspaceGateway(true)
+	}
+	return rt, nil
 }
