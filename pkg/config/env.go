@@ -259,6 +259,7 @@ func (c *Config) MergeEnv() error {
 		}
 		c.ReservedEphemeral = q
 	}
+	c.mergeImagePolicyEnv()
 	return c.mergeHardwareEnv()
 }
 

@@ -26,3 +26,9 @@ RuntimeClass needs that toleration itself.
 Request darwin.node/vm-slot: "1" on the macOS container, or set
 admission.slotRequest so the MutatingAdmissionPolicy adds it.
 {{ end }}
+{{ if .Values.imagePolicy.enabled }}
+Image policy ConfigMap {{ .Values.imagePolicy.name }} contains key policy.yaml.
+The node agent is not a pod in this cluster. Copy policy.yaml to
+{{ .Values.imagePolicy.mountPath }} on the Mac and start darwin-node with
+--image-policy {{ .Values.imagePolicy.mountPath }}.
+{{ end }}

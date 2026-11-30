@@ -3,6 +3,7 @@ package image
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,12 +18,24 @@ import (
 type casRegistry struct {
 	blobs     map[string][]byte // digest -> content
 	manifests map[string][]byte // "<repo>@<digest>" -> bytes
-	tags      map[string]string // "<repo>:<tag>" -> digest
+	tags      map[string]string // "<repo>:<tag>" -> digest hex
 	mtypes    map[string]string // "<repo>@<digest>" -> Content-Type
+	referrers map[string][]referrerDesc
 	srv       *httptest.Server
 	// onBlob, if set, runs at the start of a blob GET or HEAD. Tests use
 	// it to stall a pull. Set it only after pushes have finished.
 	onBlob func(*http.Request)
+	// manifestHook, if it returns true, handled a manifest GET or HEAD.
+	manifestHook func(repo, reference string, w http.ResponseWriter, r *http.Request) bool
+	// onReferrers runs when the OCI referrers API is called.
+	onReferrers func()
+}
+
+type referrerDesc struct {
+	MediaType    string `json:"mediaType"`
+	Digest       string `json:"digest"`
+	Size         int64  `json:"size"`
+	ArtifactType string `json:"artifactType,omitempty"`
 }
 
 func newCASRegistry() *casRegistry {
@@ -31,6 +44,7 @@ func newCASRegistry() *casRegistry {
 		manifests: map[string][]byte{},
 		tags:      map[string]string{},
 		mtypes:    map[string]string{},
+		referrers: map[string][]referrerDesc{},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v2/", c.serve)
@@ -50,6 +64,7 @@ var (
 	blobUploadRe  = regexp.MustCompile(`^/v2/(.+)/blobs/uploads/$`)
 	blobGetRe     = regexp.MustCompile(`^/v2/(.+)/blobs/(sha256:[0-9a-f]{64})$`)
 	manifestPutRe = regexp.MustCompile(`^/v2/(.+)/manifests/([^/]+)$`)
+	referrersRe   = regexp.MustCompile(`^/v2/(.+)/referrers/(sha256:[0-9a-f]{64})$`)
 	uploadsDoneRe = regexp.MustCompile(`^/v2/.+/blobs/uploads/[a-z0-9-]+$`)
 )
 
@@ -92,20 +107,29 @@ func (c *casRegistry) serve(w http.ResponseWriter, r *http.Request) {
 		if !strings.Contains(parts[2], ":") && !strings.HasPrefix(parts[2], "sha256:") {
 			c.tags[parts[1]+":"+parts[2]] = sum
 		}
+		c.noteReferrer(parts[1], body)
 		w.Header().Set("Docker-Content-Digest", "sha256:"+sum)
 		w.WriteHeader(http.StatusCreated)
 	case manifestPutRe.MatchString(path) && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		parts := manifestPutRe.FindStringSubmatch(path)
 		ref := parts[2]
-		if !strings.HasPrefix(ref, "sha256:") {
+		if c.manifestHook != nil && c.manifestHook(parts[1], ref, w, r) {
+			return
+		}
+		// A digest URL is sha256:<hex>. The store key is repo@sha256:<hex>,
+		// so the algorithm prefix is not part of the hex that was stored.
+		hexDigest := ""
+		if strings.HasPrefix(ref, "sha256:") {
+			hexDigest = strings.TrimPrefix(ref, "sha256:")
+		} else {
 			tagged := c.tags[parts[1]+":"+ref]
 			if tagged == "" {
 				http.Error(w, "manifest not found", http.StatusNotFound)
 				return
 			}
-			ref = tagged
+			hexDigest = tagged
 		}
-		key := parts[1] + "@sha256:" + ref
+		key := parts[1] + "@sha256:" + hexDigest
 		if m, ok := c.manifests[key]; ok {
 			w.Header().Set("Content-Type", c.mtypes[key])
 			w.Header().Set("Docker-Content-Digest", "sha256:"+sha256Hex(m))
@@ -113,9 +137,57 @@ func (c *casRegistry) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.Error(w, "manifest not found", http.StatusNotFound)
+	case referrersRe.MatchString(path) && r.Method == http.MethodGet:
+		if c.onReferrers != nil {
+			c.onReferrers()
+		}
+		parts := referrersRe.FindStringSubmatch(path)
+		want := r.URL.Query().Get("artifactType")
+		var manifests []referrerDesc
+		for _, item := range c.referrers[parts[1]+"@"+parts[2]] {
+			if want == "" || item.ArtifactType == want {
+				manifests = append(manifests, item)
+			}
+		}
+		if manifests == nil {
+			manifests = []referrerDesc{}
+		}
+		w.Header().Set("Content-Type", "application/vnd.oci.image.index.v1+json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"schemaVersion": 2,
+			"mediaType":     "application/vnd.oci.image.index.v1+json",
+			"manifests":     manifests,
+		})
 	default:
 		http.Error(w, "unsupported: "+path+" "+r.Method, http.StatusNotImplemented)
 	}
+}
+
+func (c *casRegistry) noteReferrer(repo string, body []byte) {
+	var man struct {
+		ArtifactType string `json:"artifactType"`
+		Subject      *struct {
+			Digest string `json:"digest"`
+		} `json:"subject"`
+	}
+	if json.Unmarshal(body, &man) != nil || man.Subject == nil || man.Subject.Digest == "" {
+		return
+	}
+	c.referrers[repo+"@"+man.Subject.Digest] = append(c.referrers[repo+"@"+man.Subject.Digest], referrerDesc{
+		MediaType:    "application/vnd.oci.image.manifest.v1+json",
+		Digest:       "sha256:" + sha256Hex(body),
+		Size:         int64(len(body)),
+		ArtifactType: man.ArtifactType,
+	})
+}
+
+// manifestOf returns the tag's digest and stored manifest bytes.
+func (c *casRegistry) manifestOf(repo, tag string) (string, []byte) {
+	hexSum := c.tags[repo+":"+tag]
+	if hexSum == "" {
+		return "", nil
+	}
+	return "sha256:" + hexSum, append([]byte(nil), c.manifests[repo+"@sha256:"+hexSum]...)
 }
 
 func sha256Hex(b []byte) string {

@@ -96,10 +96,13 @@ func (e *Engine) resolveRegistryImage(ctx context.Context, ref string, pullPolic
 		if err := e.authorizeCached(ctx, ref, creds); err != nil {
 			return image.LocalImage{}, err
 		}
+		if err := e.verifyCachedImage(ctx, ref, creds, img.Dir); err != nil {
+			return image.LocalImage{}, err
+		}
 		return img, nil
 	default:
 		if e.puller == nil {
-			return image.LoadCommitted(image.CacheDir(e.cfg.CacheDir, ref))
+			return e.unconfiguredPull(ref)
 		}
 		return e.puller.Pull(ctx, ref, creds, false)
 	}

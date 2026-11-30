@@ -96,6 +96,9 @@ type Config struct {
 	ImageDiskHeadroom       int64
 	ImagePullTimeout        time.Duration
 	ImageReadStall          time.Duration
+	// ImagePolicyPath is an optional trust policy. Empty keeps the
+	// historical behaviour: any image admission allowed can be pulled.
+	ImagePolicyPath string
 
 	OTELEndpoint string
 

@@ -77,6 +77,9 @@ func (c Config) Validate() error {
 	if (c.RotateServerCertificates || c.RotateClientCertificates) && strings.TrimSpace(c.CertDir) == "" {
 		return fmt.Errorf("certificate rotation requires --cert-dir")
 	}
+	if err := c.validateImagePolicy(); err != nil {
+		return err
+	}
 	return nil
 }
 

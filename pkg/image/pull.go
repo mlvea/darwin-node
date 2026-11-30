@@ -17,6 +17,7 @@ import (
 
 	"github.com/mlvea/darwin-node/internal/digest"
 	"github.com/mlvea/darwin-node/internal/disk"
+	"github.com/mlvea/darwin-node/pkg/imagepolicy"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2"
@@ -50,6 +51,10 @@ type Manager struct {
 	// DiskHeadroom is the free space that must remain after a write.
 	DiskHeadroom int64
 
+	// Policy is the opt-in image trust policy. Nil allows every image,
+	// which is the historical behaviour. Set it before Pull.
+	Policy *imagepolicy.Policy
+
 	mu       sync.Mutex
 	inflight map[string]*pullWait
 }
@@ -78,9 +83,14 @@ func (m *Manager) pull(ctx context.Context, ref string, creds RegistryCreds, ign
 		// VerifyOptional allows that shape for a local bake; a pull cache
 		// is only the tree we rename into place after the lockfile is written.
 		// A hit still has to be authorized: the pod that filled the cache
-		// is not the pod that is asking now.
+		// is not the pod that is asking now. The recorded manifest
+		// digest is checked again when a policy is set, so a key
+		// rotation is not skipped by the cache.
 		if img, err := LoadCommitted(CacheDir(m.CacheDir, ref)); err == nil {
 			if err := m.Authorize(ctx, ref, creds); err != nil {
+				return LocalImage{}, err
+			}
+			if err := m.VerifyCached(ctx, ref, creds, img.Dir); err != nil {
 				return LocalImage{}, err
 			}
 			return img, nil
@@ -260,6 +270,13 @@ func (m *Manager) pullInto(ctx context.Context, ref string, creds RegistryCreds,
 	if err != nil {
 		return err
 	}
+	// Resolve and verify before any layer is copied. With no policy the
+	// tag is copied as before, so a registry that cannot be addressed by
+	// digest is unchanged.
+	pinned, err := m.pinVerifiedDigest(ctx, repo, ref, creds)
+	if err != nil {
+		return fmt.Errorf("pull %s: %w", ref, err)
+	}
 	if err := os.MkdirAll(destDir, cacheDirPerm); err != nil {
 		return err
 	}
@@ -302,9 +319,16 @@ func (m *Manager) pullInto(ctx context.Context, ref string, creds RegistryCreds,
 	}
 
 	dst := &cappedStore{Target: fs, max: lim.maxCompressed()}
-	desc, err := oras.Copy(ctx, repo, repo.Reference.Reference, dst, "", opts)
+	srcRef := repo.Reference.Reference
+	if pinned != "" {
+		srcRef = pinned
+	}
+	desc, err := oras.Copy(ctx, repo, srcRef, dst, "", opts)
 	if err != nil {
 		return fmt.Errorf("pull %s: %w", ref, err)
+	}
+	if pinned != "" && desc.Digest.String() != pinned {
+		return fmt.Errorf("pull %s: %w", ref, permanentPull{fmt.Errorf("pulled manifest %s does not match verified manifest %s", desc.Digest, pinned)})
 	}
 	copiedMu.Lock()
 	copied = append(copied, desc)
@@ -317,7 +341,7 @@ func (m *Manager) pullInto(ctx context.Context, ref string, creds RegistryCreds,
 		return fmt.Errorf("pull %s: %w", ref, derr)
 	}
 	if deltaInfo != nil && found {
-		if _, err := m.pullDeltaArtifact(ctx, ref, destDir, deltaInfo, creds, stack); err != nil {
+		if _, err := m.pullDeltaArtifact(ctx, ref, destDir, deltaInfo, creds, stack, desc.Digest.String()); err != nil {
 			return err
 		}
 		return nil
@@ -333,6 +357,7 @@ func (m *Manager) pullInto(ctx context.Context, ref string, creds RegistryCreds,
 	if err := completeProvenanceCtx(ctx, destDir, &prov); err != nil {
 		return err
 	}
+	prov.ManifestDigest = desc.Digest.String()
 	if err := WriteProvenance(destDir, prov); err != nil {
 		return err
 	}
