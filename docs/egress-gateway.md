@@ -19,8 +19,9 @@ The node agent still receives a dup of the NIC descriptor over the
 existing attach message. It must not read that descriptor while the
 gateway is running. A read would steal datagrams from the gateway. The
 agent process holds kubelet credentials, so it does not parse guest
-Ethernet. No new `ctrl.sock` message is added here. A later batch pushes
-a `NetPolicySnapshot` into `Gateway.Policy` and `Gateway.Cluster`.
+Ethernet. `push_net_policy` on `ctrl.sock` installs a `NetPolicySnapshot`
+into `Gateway.Policy` and `Gateway.Cluster`. See
+[netpolicy-push.md](netpolicy-push.md).
 
 Slot 0 and slot 1 do not share a socketpair, a process, a bridge, or an
 ARP table. The same guest address, `100.64.0.2`, is used in both slots.
@@ -56,25 +57,46 @@ lifted by an allow CIDR:
   (this covers `:10250`, `:22`, and `:5900` when they are bound on the host)
 - `100.64.0.1` except UDP/67, UDP/53, and TCP/53
 
-These ranges are denied unless an allow CIDR contains the address:
+Before the first snapshot, and whenever `--vm-network=nat`, these ranges
+are denied unless an allow CIDR contains the address:
 
 - `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`
 - `169.254.0.0/16`, `fe80::/10`
 - `224.0.0.0/4`, `255.255.255.255`, `ff00::/8`
 
 Anything else, including public Internet addresses, is allowed. That is
-the egress-only CI pod. An allow entry of `0.0.0.0/0` lifts the private
+the built-in policy. An allow entry of `0.0.0.0/0` lifts the private
 ranges and does not lift the hard denies. There is no hostPort hairpin
 between slots: a slot cannot dial the host, and it cannot dial the other
 slot's stack.
 
+After `ApplySnapshot`, the snapshot replaces that allow-CIDR decision.
+`allow-public` permits destinations outside `denied_cidrs`, and a
+service VIP key even when the ClusterIP is private. A direct dial to a
+backend pod IP stays denied. `deny` permits only an explicit rule, and
+an explicit rule wins over `denied_cidrs`. Hard denies still win,
+including over `0.0.0.0/0` and over a listed backend. A VIP is translated
+to the first listed backend that is not a hard deny. If every backend
+is a hard deny, the dial is refused and the VIP itself is not dialed.
+SCTP is not forwarded. IPv6 backends are skipped.
+
+The policy, the cluster DNS table, and the flow sweep swap under one
+lock. A tracked flow the new snapshot disallows has its host socket
+closed. A flow that is still allowed stays up. New dials use the new
+snapshot.
+
 DNS for `*.svc.cluster.local` is answered from `ClusterTable` and is not
-forwarded upstream. A missing name is NXDOMAIN. Other names are resolved
-on the host, and answers that fall in a hard-deny or default-deny range
-are refused. A cluster VIP such as `10.96.0.10` may be published. Dialing
-it still requires an allow CIDR. The same `Policy.Allow` check runs at
-dial time, so a guest that uses `8.8.8.8` instead of the gateway resolver
-does not bypass it. IPv4-mapped IPv6 addresses are checked as IPv4.
+forwarded upstream. Before the first snapshot, and after a snapshot that
+omits a name, the table is empty and the name is NXDOMAIN. A snapshot
+replaces the whole table, so a previous pod's names do not linger.
+Other names are resolved on the host. With a snapshot installed, an
+upstream answer uses `AllowAnswer` (not a port-0 dial): `allow-public`
+refuses addresses inside `denied_cidrs`, and `deny` refuses an address
+no rule contains. Hard denies are applied first, so a name that resolves
+to loopback or a host address is refused. The same `Policy.Allow` check
+runs at dial time, so a guest that uses `8.8.8.8` instead of the gateway
+resolver does not bypass it. IPv4-mapped IPv6 addresses are checked as
+IPv4.
 
 ## Caps
 
@@ -114,4 +136,11 @@ Mini and a real guest:
 3. The guest cannot dial the Mac's own interface addresses, including
    `:10250`, `:22`, and `:5900`.
 4. Two slots cannot reach each other. `bridge100` is not used.
-5. Leave the default at NAT until those four pass.
+5. Leave the default at NAT until the checks on this list pass.
+6. With a snapshot pushed, the guest resolves a `*.svc.cluster.local`
+   name from that snapshot, a dial to the ClusterIP is translated to a
+   listed backend, a dial to that backend's pod IP is refused, a
+   NetworkPolicy deny mode refuses a public address that no rule
+   allows, and loopback, the host's own addresses, and `100.64.0.1`
+   except DHCP and DNS stay refused. An in-flight TCP flow that the
+   new snapshot disallows is closed.

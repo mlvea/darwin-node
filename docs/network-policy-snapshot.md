@@ -8,8 +8,10 @@ contract: the `NetPolicySnapshot` the node agent will push, and the
 Warning recorded when something in the cluster still treats the pod as
 an ingress target.
 
-The snapshot is not pushed on `ctrl.sock` yet. Compiling it and emitting
-the Warning do not attach a virtual NIC.
+The node agent pushes each snapshot on `ctrl.sock` when
+`--vm-network=userspace`. See [netpolicy-push.md](netpolicy-push.md).
+Compiling a snapshot and emitting the Warning do not attach a virtual
+NIC. `--vm-network=nat` does not push.
 
 ## Egress-only pod
 
@@ -31,11 +33,12 @@ Guests dial out. Nothing in the cluster dials in.
   `policyTypes` is only `Egress` does not warn, even if an `ingress`
   list is also present.
 
-## What the supervisor will enforce
+## What the supervisor enforces
 
-The userspace stack is a later change. The rules below are the contract
-that stack implements. This repository's Linux tests cover the snapshot
-and `AllowGuest`; they do not open a virtual NIC.
+With `--vm-network=userspace`, `pkg/supervisor/netgw` enforces the rules
+below. Linux tests cover `AllowGuest` and a fake guest over a socketpair.
+A real Apple guest is still a Mac Mini check; see
+[egress-gateway.md](egress-gateway.md).
 
 1. No L2 or L3 path between slot 0 and slot 1. Each slot has its own
    socketpair and its own supervisor process.
@@ -84,8 +87,8 @@ watches pods, namespaces, Services, Nodes, EndpointSlices, and
 NetworkPolicies, waits `DefaultDebounce` (50ms) after the last change,
 and sends a snapshot on `Snapshots()` only when the sha256 changes.
 `Generation` starts at 1 for a pod and increases on each send. It is
-not part of the hash. `Forward` is the function a later batch will use
-to publish that channel. Nothing calls it today.
+not part of the hash. `Forward` publishes that channel to the supervised
+runtime, which pushes each snapshot. Unchanged hashes are not sent.
 
 ```json
 {
@@ -189,9 +192,18 @@ NetworkPolicies, and namespace label reads are not granted by this
 chart in that mode. A node-identity install that compiles snapshots
 needs an additional binding; that binding is not in this chart.
 
+Before the compiler starts, the agent lists pods, namespaces, services,
+nodes, endpointslices, and network policies with `limit=1`. `Forbidden`
+or `Unauthorized` is logged once, recorded as event `NetPolicyRBAC`,
+and the compiler is not started. Userspace gateways then stay on the
+built-in default deny. Any other probe error is logged and the compiler
+still starts.
+
 ## Tests
 
 `pkg/netpolicy` is pure and runs on Linux. The compiler test uses a
 fake client and an informer. The provider test records the Warning
 against a fake apiserver and checks that `CreatePod` still accepts the
-pod. No Apple hardware check belongs to this change.
+pod. The push and the gateway are covered by the Linux tests named in
+[netpolicy-push.md](netpolicy-push.md). A real guest is the Mac Mini
+check in [egress-gateway.md](egress-gateway.md).

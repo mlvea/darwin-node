@@ -21,6 +21,9 @@ const WireMinor = 0
 const (
 	CapHeartbeat = "heartbeat"
 	CapPause     = "pause"
+	// CapNetPolicy is the userspace egress snapshot push. A supervisor
+	// that omits it cannot run a userspace-gateway pod.
+	CapNetPolicy = "netpolicy"
 )
 
 // Action is what the node-agent does with a supervisor it can reach.
@@ -203,7 +206,7 @@ func handshakeFromMessage(msg message) Handshake {
 
 func knownCapability(feature string) bool {
 	switch feature {
-	case CapHeartbeat, CapPause:
+	case CapHeartbeat, CapPause, CapNetPolicy:
 		return true
 	default:
 		return false
@@ -211,5 +214,5 @@ func knownCapability(feature string) bool {
 }
 
 func defaultCapabilities() []string {
-	return []string{CapHeartbeat, CapPause}
+	return []string{CapHeartbeat, CapPause, CapNetPolicy}
 }

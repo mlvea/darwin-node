@@ -128,6 +128,8 @@ func run(ctx context.Context, cfg dnconfig.Config, standalone bool, gate *shutdo
 	if err != nil {
 		return err
 	}
+	stopNetPolicy := startNetPolicy(ctx, cfg, k8s, eng)
+	defer stopNetPolicy()
 	if err := runVK(ctx, cfg, k8s, p, serving, eng.SupervisorSkew()); err != nil {
 		gate.Graceful(cfg.ShutdownGrace)
 		return err

@@ -74,4 +74,12 @@ const (
 	ReasonTokenExpired        = "ServiceAccountTokenExpired"
 	ReasonImageEvicted        = "ImageEvicted"
 	ReasonCacheEvicted        = "CacheEvicted"
+	// ReasonUserspaceNetPolicyUnsupported is a userspace-gateway pod
+	// whose supervisor did not advertise capability netpolicy. A new
+	// pod is not started. A pod already running is held until that
+	// supervisor exits.
+	ReasonUserspaceNetPolicyUnsupported = "UserspaceNetPolicyUnsupported"
+	// ReasonNetPolicyRBAC is the one-shot warning when list/watch of
+	// the snapshot inputs is forbidden. Gateways stay default-deny.
+	ReasonNetPolicyRBAC = "NetPolicyRBAC"
 )

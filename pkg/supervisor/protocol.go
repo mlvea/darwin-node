@@ -1,10 +1,12 @@
 // Package supervisor is the control protocol between the darwin-node
 // agent and a per-VM supervisor process.
 //
-// A supervisor owns at most one virtual machine. The agent speaks five
-// RPCs over a Unix socket: StartVM, InspectVM, PauseAndSaveVM, StopVM,
-// and AttachChannels. AttachChannels is the only call that passes file
-// descriptors. The guest-agent protocol is not spoken here.
+// A supervisor owns at most one virtual machine. The agent speaks
+// StartVM, InspectVM, PauseAndSaveVM, StopVM, AttachChannels, and
+// PushNetPolicy over a Unix socket. AttachChannels is the only call
+// that passes file descriptors. The guest-agent protocol is not spoken
+// here. PushNetPolicy is capability "netpolicy"; a supervisor that does
+// not advertise it is not given a userspace-gateway pod.
 package supervisor
 
 import "errors"
@@ -19,22 +21,24 @@ const (
 )
 
 const (
-	opHello        = "hello"
-	opReady        = "ready"
-	opStart        = "start_vm"
-	opInspect      = "inspect_vm"
-	opPause        = "pause_and_save_vm"
-	opStop         = "stop_vm"
-	opAttach       = "attach_channels"
-	opHeartbeat    = "heartbeat"
-	opNoteWorkload = "note_workload"
-	opResponse     = "response"
+	opHello         = "hello"
+	opReady         = "ready"
+	opStart         = "start_vm"
+	opInspect       = "inspect_vm"
+	opPause         = "pause_and_save_vm"
+	opStop          = "stop_vm"
+	opAttach        = "attach_channels"
+	opHeartbeat     = "heartbeat"
+	opNoteWorkload  = "note_workload"
+	opPushNetPolicy = "push_net_policy"
+	opResponse      = "response"
 
-	codeMajor = "protocol_major"
-	codePeer  = "peer_uid"
-	codeBusy  = "slot_busy"
-	codeNoVM  = "no_vm"
-	codePause = "pause_unsupported"
+	codeMajor     = "protocol_major"
+	codePeer      = "peer_uid"
+	codeBusy      = "slot_busy"
+	codeNoVM      = "no_vm"
+	codePause     = "pause_unsupported"
+	codeNetPolicy = "netpolicy"
 )
 
 const maxFrame = 1 << 20
@@ -46,6 +50,11 @@ var (
 	ErrSlotBusy      = errors.New("supervisor slot is busy")
 	ErrNoVM          = errors.New("supervisor has no vm")
 	ErrFence         = errors.New("supervisor boot lease rejected")
+	// ErrNetPolicyUnsupported means the supervisor hello did not list
+	// capability netpolicy. The client does not send the push.
+	ErrNetPolicyUnsupported = errors.New("supervisor does not advertise netpolicy")
+	// ErrNetPolicy is a snapshot the supervisor refused.
+	ErrNetPolicy = errors.New("netpolicy rejected")
 )
 
 // errPeerGone is ENOTCONN (or the peer disappearing before credentials

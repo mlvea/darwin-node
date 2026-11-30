@@ -79,6 +79,12 @@ type Gateway struct {
 	track *conntrack
 	syns  synTable
 
+	// adm covers snapshot install, cluster replace, and the flow table.
+	// Hold it across a policy read and a cluster read when the answer
+	// must come from one snapshot. Do not hold it across a host dial.
+	adm   sync.Mutex
+	flows *flowTable
+
 	ctx    context.Context
 	cancel context.CancelFunc
 
@@ -119,7 +125,7 @@ func Start(host *os.File, cfg Config) (*Gateway, error) {
 		},
 		track: &conntrack{max: cfg.Limits.MaxEntries},
 	}
-	g.dns = dnsServer{policy: g.policy, cluster: g.cluster, resolver: g.resolver}
+	g.dns = dnsServer{policy: g.policy, cluster: g.cluster, resolver: g.resolver, adm: &g.adm}
 	g.ctx, g.cancel = context.WithCancel(context.Background())
 	g.ep = newLinkEP(cfg.MTU, cfg.GatewayMAC, cfg.GuestMAC, func(b []byte) error {
 		if g.ctx.Err() != nil {

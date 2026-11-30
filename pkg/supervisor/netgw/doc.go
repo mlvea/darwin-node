@@ -6,7 +6,8 @@
 // process before any byte is handed to the embedded gVisor netstack.
 //
 // The node agent must not parse these frames. It holds kubelet credentials.
-// A later batch pushes a NetPolicySnapshot over ctrl.sock; this package
-// exposes Policy and ClusterTable so that snapshot can be applied without
-// a new control message here.
+// ApplySnapshot installs a NetPolicySnapshot pushed over ctrl.sock: the
+// dial decision and the cluster DNS table swap together, and a flow the
+// new snapshot disallows is cancelled. Before the first snapshot the
+// built-in policy stands and *.svc.cluster.local is empty.
 package netgw

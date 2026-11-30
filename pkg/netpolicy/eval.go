@@ -27,6 +27,30 @@ func IPInCIDRs(ip string, cidrs []string) bool {
 	return false
 }
 
+// AllowAnswer reports whether a DNS answer of ip may be shown to the guest.
+// allow-public refuses addresses inside DeniedCIDRs. deny refuses an
+// address that no rule contains, ignoring protocol and port. Loopback,
+// host addresses, and the synthetic gateway are not decided here.
+func AllowAnswer(snap Snapshot, ip string) bool {
+	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	if snap.Egress.Mode == EgressAllowPublic {
+		return !IPInCIDRs(addr.String(), snap.DeniedCIDRs)
+	}
+	if snap.Egress.Mode != EgressDeny {
+		return false
+	}
+	for _, rule := range snap.Egress.Rules {
+		if ruleContains(rule, addr) {
+			return true
+		}
+	}
+	return false
+}
+
 // AllowGuest is the v1 decision for a packet the guest sends, before any
 // ClusterIP translation.
 //

@@ -1,6 +1,7 @@
 package node
 
 import (
+	"strings"
 	"sync"
 
 	corev1 "k8s.io/api/core/v1"
@@ -11,8 +12,12 @@ const (
 	// ConditionSupervisorSkew is set while a supervisor's wire major does
 	// not match this node-agent. The VM is left running.
 	ConditionSupervisorSkew corev1.NodeConditionType = "SupervisorVersionSkew"
-	// ReasonSupervisorSkew is the condition and event reason.
+	// ReasonSupervisorSkew is the condition and event reason for a wire
+	// major mismatch.
 	ReasonSupervisorSkew = "WireMajorMismatch"
+	// ReasonUserspaceNetPolicyUnsupported is the condition reason when
+	// the hold is a userspace gateway whose supervisor omitted netpolicy.
+	ReasonUserspaceNetPolicyUnsupported = "UserspaceNetPolicyUnsupported"
 )
 
 // SkewEvent is one cordon or clear recorded for tests and the engine.
@@ -155,7 +160,7 @@ func (s *SkewCordon) upsertLocked(n *corev1.Node) {
 			continue
 		}
 		n.Status.Conditions[i].Status = corev1.ConditionTrue
-		n.Status.Conditions[i].Reason = ReasonSupervisorSkew
+		n.Status.Conditions[i].Reason = condReason(msg)
 		n.Status.Conditions[i].Message = msg
 		n.Status.Conditions[i].LastHeartbeatTime = now
 		if n.Status.Conditions[i].LastTransitionTime.IsZero() {
@@ -163,7 +168,14 @@ func (s *SkewCordon) upsertLocked(n *corev1.Node) {
 		}
 		return
 	}
-	n.Status.Conditions = append(n.Status.Conditions, cond(ConditionSupervisorSkew, corev1.ConditionTrue, s.since, ReasonSupervisorSkew, msg))
+	n.Status.Conditions = append(n.Status.Conditions, cond(ConditionSupervisorSkew, corev1.ConditionTrue, s.since, condReason(msg), msg))
+}
+
+func condReason(message string) string {
+	if strings.Contains(message, "does not advertise netpolicy") {
+		return ReasonUserspaceNetPolicyUnsupported
+	}
+	return ReasonSupervisorSkew
 }
 
 func (s *SkewCordon) removeLocked(n *corev1.Node) {

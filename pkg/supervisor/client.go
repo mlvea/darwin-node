@@ -315,6 +315,8 @@ func mapErr(msg message) error {
 		return fmt.Errorf("%w: %s", ErrNoVM, text)
 	case codePause:
 		return fmt.Errorf("%s", text)
+	case codeNetPolicy:
+		return fmt.Errorf("%w: %s", ErrNetPolicy, text)
 	default:
 		return errors.New(text)
 	}

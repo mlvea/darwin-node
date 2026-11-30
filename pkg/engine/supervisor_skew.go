@@ -6,6 +6,9 @@ import (
 	"sync"
 	"time"
 
+	"strings"
+
+	"github.com/mlvea/darwin-node/pkg/event"
 	"github.com/mlvea/darwin-node/pkg/guest"
 	"github.com/mlvea/darwin-node/pkg/node"
 	"github.com/mlvea/darwin-node/pkg/runtime"
@@ -115,7 +118,7 @@ func (b *skewBridge) Hold(uid, reason string) error {
 	b.mu.Unlock()
 	b.cordon.Hold(false, reason)
 	if b.e.events != nil {
-		b.e.events.Warn(context.Background(), node.ReasonSupervisorSkew, reason)
+		b.e.events.Warn(context.Background(), holdEventReason(reason), reason)
 	}
 	return nil
 }
@@ -156,7 +159,7 @@ func (b *skewBridge) finishPlaceholder(uid string) {
 	var rec *podRecord
 	for _, r := range e.pods {
 		r.mu.Lock()
-		match := r.pod != nil && string(r.pod.UID) == uid && r.reason == skewPodReason
+		match := r.pod != nil && string(r.pod.UID) == uid && holdPlaceholder(r.reason)
 		r.mu.Unlock()
 		if match {
 			rec = r
@@ -168,7 +171,7 @@ func (b *skewBridge) finishPlaceholder(uid string) {
 		return
 	}
 	rec.mu.Lock()
-	if rec.reason != skewPodReason {
+	if !holdPlaceholder(rec.reason) {
 		rec.mu.Unlock()
 		return
 	}
@@ -210,12 +213,30 @@ func (e *Engine) keepVersionSkew(ctx context.Context, pod *corev1.Pod) (bool, er
 	rec := &podRecord{
 		pod:     pod.DeepCopy(),
 		phase:   corev1.PodPending,
-		reason:  skewPodReason,
+		reason:  placeholderReason(msg),
 		message: msg,
 		cancel:  cancel,
 	}
 	e.pods[key] = rec
 	return true, nil
+}
+
+func placeholderReason(msg string) string {
+	if strings.Contains(msg, "does not advertise netpolicy") {
+		return event.ReasonUserspaceNetPolicyUnsupported
+	}
+	return skewPodReason
+}
+
+func holdPlaceholder(reason string) bool {
+	return reason == skewPodReason || reason == event.ReasonUserspaceNetPolicyUnsupported
+}
+
+func holdEventReason(reason string) string {
+	if strings.Contains(reason, "does not advertise netpolicy") {
+		return event.ReasonUserspaceNetPolicyUnsupported
+	}
+	return node.ReasonSupervisorSkew
 }
 
 type workloadView interface {

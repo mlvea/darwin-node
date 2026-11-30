@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net"
 	"sync"
+
+	"github.com/mlvea/darwin-node/pkg/netpolicy"
 )
 
 // Proto is the transport a dial is asking for.
@@ -25,6 +27,9 @@ type Policy struct {
 	gateway net.IP
 	allow   []net.IPNet
 	hosts   []net.IP
+	// snap, when set, is the dial decision. Allow CIDRs stay recorded
+	// but do not apply until the snapshot is cleared.
+	snap *netpolicy.Snapshot
 }
 
 // NewPolicy returns a gate with the built-in denies and no allow CIDRs.
@@ -88,6 +93,46 @@ func (p *Policy) SetAllow(cidrs []string) error {
 	return nil
 }
 
+// installSnapshot makes snap the dial decision. The caller holds the
+// gateway admission lock when a live gateway is being updated.
+func (p *Policy) installSnapshot(snap netpolicy.Snapshot) {
+	if p == nil {
+		return
+	}
+	cp := snap
+	p.mu.Lock()
+	p.snap = &cp
+	p.mu.Unlock()
+}
+
+func (p *Policy) snapshot() (netpolicy.Snapshot, bool) {
+	if p == nil {
+		return netpolicy.Snapshot{}, false
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if p.snap == nil {
+		return netpolicy.Snapshot{}, false
+	}
+	return *p.snap, true
+}
+
+// HardDenied reports a destination that no snapshot rule can lift:
+// loopback, the unspecified range, a host interface address, or the
+// synthetic gateway.
+func (p *Policy) HardDenied(ip net.IP) bool {
+	if p == nil {
+		return true
+	}
+	ip = canon(ip)
+	if ip == nil {
+		return true
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return hardBlocked(ip, p.gateway, p.hosts)
+}
+
 // Allow reports whether a dial to ip:port may open a host socket.
 func (p *Policy) Allow(ip net.IP, port int, proto Proto) bool {
 	if p == nil {
@@ -102,6 +147,9 @@ func (p *Policy) Allow(ip net.IP, port int, proto Proto) bool {
 	if hardBlocked(ip, p.gateway, p.hosts) {
 		return gatewayException(ip, p.gateway, port, proto)
 	}
+	if p.snap != nil {
+		return netpolicy.AllowGuest(*p.snap, ip.String(), int32(port), protoName(proto))
+	}
 	for i := range p.allow {
 		if p.allow[i].Contains(ip) {
 			return true
@@ -111,11 +159,31 @@ func (p *Policy) Allow(ip net.IP, port int, proto Proto) bool {
 }
 
 // AnswerAllowed reports whether an upstream DNS answer may be returned
-// to the guest. It is Allow at a port that is not the gateway's DNS or
-// DHCP exception, so a name that resolves to a blocked address is refused
-// and a later dial of that address fails the same way.
+// to the guest. A name that resolves to a blocked address is refused.
+// With a snapshot installed this is AllowAnswer, which does not treat
+// port 0 as a dial. Hard denies still win.
 func (p *Policy) AnswerAllowed(ip net.IP) bool {
-	return p.Allow(ip, 0, ProtoTCP)
+	if p == nil {
+		return false
+	}
+	ip = canon(ip)
+	if ip == nil {
+		return false
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if hardBlocked(ip, p.gateway, p.hosts) {
+		return false
+	}
+	if p.snap != nil {
+		return netpolicy.AllowAnswer(*p.snap, ip.String())
+	}
+	for i := range p.allow {
+		if p.allow[i].Contains(ip) {
+			return true
+		}
+	}
+	return !defaultDeny(ip)
 }
 
 // ClusterAnswer reports whether a *.svc.cluster.local table entry may be

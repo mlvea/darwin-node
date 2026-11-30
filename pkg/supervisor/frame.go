@@ -63,6 +63,13 @@ type message struct {
 	// byte with that many SCM_RIGHTS descriptors. The descriptors are
 	// not part of the JSON.
 	FDCount int `json:"fd_count,omitempty"`
+
+	// NetPolicy is a raw NetPolicySnapshot. The server bounds and
+	// decodes it; unknown fields inside it are rejected.
+	NetPolicy    json.RawMessage `json:"net_policy,omitempty"`
+	NPResult     string          `json:"netpolicy_result,omitempty"`
+	NPGeneration int64           `json:"netpolicy_generation,omitempty"`
+	NPHash       string          `json:"netpolicy_hash,omitempty"`
 }
 
 func writeMsg(conn net.Conn, msg message) error {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"io"
 	"net"
-	"strconv"
 	"sync"
 	"time"
 
@@ -132,16 +131,36 @@ func (g *Gateway) isDNS(id stack.TransportEndpointID) bool {
 
 func (g *Gateway) forwardTCP(guest net.Conn, id stack.TransportEndpointID) {
 	defer func() { _ = guest.Close() }()
-	ctx, cancel := context.WithTimeout(g.ctx, 30*time.Second)
-	host, err := g.dialer.DialContext(ctx, "tcp4", dialAddr(id))
-	cancel()
-	if err != nil {
+	plan, ok := g.admit(id, ProtoTCP)
+	if !ok {
+		return
+	}
+	defer plan.release()
+	dialCtx, dialCancel := context.WithTimeout(plan.ctx, 30*time.Second)
+	host, err := g.dialer.DialContext(dialCtx, plan.network, plan.addr)
+	dialCancel()
+	if err != nil || plan.ctx.Err() != nil {
+		if host != nil {
+			_ = host.Close()
+		}
+		return
+	}
+	if !g.attachHost(plan.id, host) {
+		_ = host.Close()
 		return
 	}
 	defer func() { _ = host.Close() }()
+	g.spliceTCP(guest, host, plan.ctx)
+}
+
+func (g *Gateway) spliceTCP(guest, host net.Conn, ctx context.Context) {
+	defer func() { _ = guest.Close() }()
 	stop := make(chan struct{})
 	go func() {
 		select {
+		case <-ctx.Done():
+			_ = host.Close()
+			_ = guest.Close()
 		case <-g.ctx.Done():
 			_ = host.Close()
 			_ = guest.Close()
@@ -172,13 +191,35 @@ func (g *Gateway) forwardUDP(guest net.Conn, id stack.TransportEndpointID) {
 	if err != nil || n == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(g.ctx, g.limits.UDPIdle)
-	host, err := g.dialer.DialContext(ctx, "udp4", dialAddr(id))
+	plan, ok := g.admit(id, ProtoUDP)
+	if !ok {
+		return
+	}
+	defer plan.release()
+	ctx, cancel := context.WithTimeout(plan.ctx, g.limits.UDPIdle)
+	host, err := g.dialer.DialContext(ctx, plan.network, plan.addr)
 	cancel()
-	if err != nil {
+	if err != nil || plan.ctx.Err() != nil {
+		if host != nil {
+			_ = host.Close()
+		}
+		return
+	}
+	if !g.attachHost(plan.id, host) {
+		_ = host.Close()
 		return
 	}
 	defer func() { _ = host.Close() }()
+	go func() {
+		select {
+		case <-plan.ctx.Done():
+			_ = host.Close()
+			_ = guest.Close()
+		case <-g.ctx.Done():
+			_ = host.Close()
+			_ = guest.Close()
+		}
+	}()
 	if _, err := host.Write(buf[:n]); err != nil {
 		return
 	}
@@ -222,11 +263,6 @@ func closeWrite(c net.Conn) {
 		return
 	}
 	_ = c.Close()
-}
-
-func dialAddr(id stack.TransportEndpointID) string {
-	ip := addrIP(id.LocalAddress)
-	return net.JoinHostPort(ip.String(), strconv.Itoa(int(id.LocalPort)))
 }
 
 type flow struct {
