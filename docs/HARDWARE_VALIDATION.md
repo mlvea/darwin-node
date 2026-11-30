@@ -273,6 +273,10 @@ above. A green result here is not a hardware pass.
 - `make test-kubelet-auth` (TokenReview and SubjectAccessReview)
 - `go vet -tags hwgate ./test/hwgate/` on the macOS CI job (typecheck
   only; the tagged tests are not run)
+- Keyed cosign verification (`--image-policy`) against an in-process
+  registry, including the SimVZ pod path. A signed image booted
+  through Virtualization.framework on this Mac has not been run. See
+  [image-policy.md](image-policy.md)
 
 Host-side `emptyDir` size limits and projected ServiceAccount token
 refresh are also covered by those unit tests. An APFS quota that

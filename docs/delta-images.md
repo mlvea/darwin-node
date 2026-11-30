@@ -84,6 +84,11 @@ annotated:
 Pulling such a reference:
 
 1. The manifest and blobs are copied into the cache dir as usual.
+   With `--image-policy` set, the target manifest is verified first
+   and no blob is copied until that check succeeds. The base reference
+   is then pulled under the same policy. `provenance.json`
+   `manifestDigest` on the committed target is the target manifest.
+   See [image-policy.md](image-policy.md).
 2. The base image is pulled recursively if not already cached
    (single-flight, same as any other pull).
 3. The cached base disk is digest-checked against the pinned value.

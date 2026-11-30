@@ -653,8 +653,10 @@ activates silently isn't a fallback; it's a second, unaudited product.
 
 **Anything that can write the cache can rewrite reality** — hence `0700`, and
 hence provenance anchored at pull time rather than reconstructed from local
-metadata. The remaining gap (signature verification, cosign-style) is
-documented deferral, not an oversight.
+metadata. Keyed cosign verification is opt-in (`--image-policy`). With
+the flag unset, a tag in an admitted repository still boots. A host
+user who can rewrite the cache can still replace both the files and
+`provenance.json`. See [image-policy.md](../image-policy.md).
 
 ---
 

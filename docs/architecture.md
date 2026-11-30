@@ -287,6 +287,8 @@ image dir consumable by the engine's normal resolve path.
 The pull path understands delta artifacts natively (see
 [delta-images.md](delta-images.md)): the base resolves through the same
 single-flight cache, and a failed apply never leaves a partial entry.
+With `--image-policy` set, the target manifest is signature-checked
+before any blob is copied. See [image-policy.md](image-policy.md).
 
 ## Graceful shutdown
 
@@ -503,6 +505,7 @@ that flag.
 | `pkg/guest` | Agent protocol, client, server, transports |
 | `pkg/capacity` | Slot table, fail-closed acquire/release |
 | `pkg/image` | OCI pull/cache/verify. Pod overlays are per-file `clonefile` of `disk.img` and `aux.img`. See [pod-disk-clone.md](pod-disk-clone.md) |
+| `pkg/imagepolicy` | Keyed cosign policy load and offline signature check. See [image-policy.md](image-policy.md) |
 | `pkg/node` | Capacity, allocatable, conditions, labels. Capacity memory is physical RAM; allocatable subtracts `--reserved-memory`. See [memory-reservation.md](memory-reservation.md) |
 | `pkg/volume` | Materialize emptyDir/hostPath/ConfigMap/Secret/projected |
 | `pkg/net` | NAT/bridged, IP, MAC |

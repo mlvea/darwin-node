@@ -40,6 +40,7 @@ like any other workload.
 | Guest Adopt | ⏳ Linux `pkg/vzcontract/uniqueness_test.go`. A guest agent that predates Adopt or `EphemeralKeychain` fails every pod until the image is rebuilt, unless `DARWIN_NODE_ALLOW_LEGACY_GUEST=1`. The Mac Mini checklist is open | [docs/guest-adopt.md](docs/guest-adopt.md), [docs/guest-keychain.md](docs/guest-keychain.md) |
 | Guest ephemeral keychain | ⏳ Linux and SimVZ use an in-memory keychain. Each pod gets a fresh user keychain; the real `security` output is hardware-pending | [docs/guest-keychain.md](docs/guest-keychain.md) |
 | Node certificates (opt-in, default off) | ⏳ Fake-clientset CSR suite. Mac Mini approval is still manual | [docs/node-certificates.md](docs/node-certificates.md) |
+| Image signatures (`--image-policy`, default off) | ⏳ In-process registry and SimVZ: unsigned images fail `ImageSignatureInvalid` with no blob download, no VM, and no slot. A signed image booted on a Mac Mini has not been run | [docs/image-policy.md](docs/image-policy.md) |
 | Bridged/routed pod networking | ⏳ Design chosen, not built | See [Roadmap](#roadmap) |
 
 ---
@@ -134,7 +135,9 @@ flowchart TD
   `clonefile`. Cold boot leaves the image `machineIdData` unused and mints
   a new Mac machine identifier, plus a private clone of `aux.img`. Delta
   images patch a cached base in 4 MiB chunks and check the SHA-256 of the
-  whole target disk. See [docs/vm-identity.md](docs/vm-identity.md).
+  whole target disk. Keyed cosign checks are off until `--image-policy`
+  is set. See [docs/vm-identity.md](docs/vm-identity.md) and
+  [docs/image-policy.md](docs/image-policy.md).
 - **Networking.** NAT by default (laptops, CI). Bridged mode needs the
   `com.apple.vm.networking` entitlement. `hostPort` is a userspace TCP proxy.
   The pod IP comes from the guest agent.
@@ -438,6 +441,7 @@ have no environment variable.
 | `--image-disk-headroom` | `DARWIN_NODE_IMAGE_DISK_HEADROOM` | `10GiB` | Free space that must remain after an image write |
 | `--image-pull-timeout` | `DARWIN_NODE_IMAGE_PULL_TIMEOUT` | `30m` | Deadline for one pull |
 | `--image-read-stall` | `DARWIN_NODE_IMAGE_READ_STALL` | `2m` | Fail a pull when a registry read makes no progress for this long |
+| `--image-policy` | `DARWIN_NODE_IMAGE_POLICY` | empty (off) | Path to a YAML or JSON image trust policy. Empty allows every admitted image. A bad file fails startup. See [docs/image-policy.md](docs/image-policy.md) |
 | `--image-gc` | `DARWIN_NODE_IMAGE_GC` | `true` | Delete unused images and cache stores above the high threshold |
 | `--image-gc-high-threshold` / `--image-gc-low-threshold` | `DARWIN_NODE_IMAGE_GC_{HIGH,LOW}_THRESHOLD` | `85` / `80` | Disk usage (%) at which GC starts and stops |
 | `--image-gc-interval` | `DARWIN_NODE_IMAGE_GC_INTERVAL` | `5m` | How often GC runs |
@@ -576,6 +580,10 @@ like a kubelet. Full threat model: [SECURITY.md](SECURITY.md) and
   Node authorizer and NodeRestriction limit the agent to its own node, its pods,
   and the Secrets and ConfigMaps those pods use. The Helm chart grants no
   cluster-wide Secret, ConfigMap or pod-delete rights.
+- **Image signatures are opt-in.** An empty `--image-policy` still
+  pulls any image admission allowed. With a policy file, `verify`
+  rules require a keyed cosign signature over the resolved digest.
+  See [docs/image-policy.md](docs/image-policy.md).
 - **Guest = hostile root.** The guest agent is reachable **only over vsock**.
   The plaintext TCP fallback, which sent the pod token in the clear, was removed
   in #42. Control frames are capped at 64 KiB (stream and materialize frames at
@@ -685,6 +693,7 @@ matter most:
 - **Guest Adopt and a per-job keychain are required.** An image whose guest agent predates `Adopt` or `EphemeralKeychain` fails every pod until it is rebuilt, unless `DARWIN_NODE_ALLOW_LEGACY_GUEST=1`. That variable skips only a missing method. The engine remembers 1024 accepted samples and then drops the oldest. Each pod gets a fresh user keychain with a guest-drawn password; golden login keychains are hidden and the System keychain is left in place. A dropped-session redial does not install another keychain. A VM restart does. The Mac Mini checklists are still open, including the real `security` output. See [docs/guest-adopt.md](docs/guest-adopt.md) and [docs/guest-keychain.md](docs/guest-keychain.md).
 - **Node certificate rotation is off by default.** `--rotate-client-certificates` makes the process `system:node:<nodename>` in `system:nodes`. The ServiceAccount kubeconfig remains the default. darwin-node does not approve CSRs, and join waits until the client certificate is signed. That client is not attached to a supervisor-skew hold (`SetSkewNodeClient` is not called). See [docs/node-certificates.md](docs/node-certificates.md).
 - **macOS pods only.** The node always publishes `darwin.node/os=macos:NoSchedule`. Container 0 has to use a conventional disk-image repository name, or the pod sets `darwin.node/disk-image: "true"`. Init and sidecar CPU and memory requests count against that one VM, and those processes still start on the host. The VM still boots at container 0's size (default 2 vCPU / 4 GiB). See [docs/admission.md](docs/admission.md).
+- **Image signatures are off by default.** `--image-policy` (`DARWIN_NODE_IMAGE_POLICY`) requires a keyed cosign signature for `verify` rules before layers are downloaded and before a pod takes a slot. No policy file keeps today's pull behaviour. `ImageSignatureInvalid` and `ImagePolicyDenied` are terminal. A signed boot on real Mac hardware has not been run. Diagnosis: [docs/image-policy.md](docs/image-policy.md#troubleshooting).
 - **No real hardware run yet.** See the status table at the top.
 
 ## Hardware validation
@@ -733,8 +742,11 @@ to beta.
 3. **Pod networking:** an in-process L2→L3 router that gives VMs
    cluster-routable IPs, compatible with the cluster CNI. The design is chosen;
    it needs CNI confirmation.
-4. **Images and supply chain:** compressed (zstd) OCI layers, signed
-   (cosign) images, and a separate read-only toolchain disk.
+4. **Images and supply chain:** compressed (zstd) OCI layers and a
+   separate read-only toolchain disk. Keyed, offline cosign verification
+   is in and opt-in (`--image-policy`); keyless signing, Fulcio, and
+   Rekor are not. A signed image has not been booted on a Mac Mini.
+   See [docs/image-policy.md](docs/image-policy.md).
 5. **Faster starts:** a VM save/restore snapshot pool
    (`SaveMachineStateToPath` / `RestoreMachineStateFromURL`, macOS 14) in
    place of the live warm pool. Needs hardware.
@@ -792,6 +804,7 @@ Which file a new concern belongs in is [docs/code-layout.md](docs/code-layout.md
 | [docs/warm-pool.md](docs/warm-pool.md) | Warm VM lifecycle and adoption rules |
 | [docs/cache-volumes.md](docs/cache-volumes.md) | Cache annotations and snapshot store |
 | [docs/delta-images.md](docs/delta-images.md) | Delta format and apply algorithm |
+| [docs/image-policy.md](docs/image-policy.md) | Keyed cosign signatures (`--image-policy`), policy file, and how to diagnose `ImageSignatureInvalid` and `ImagePolicyDenied` |
 | [docs/console.md](docs/console.md) | Serial console |
 | [docs/gpu.md](docs/gpu.md) | Shared Metal |
 | [docs/security.md](docs/security.md) | Threat model, fail-closed defaults |
