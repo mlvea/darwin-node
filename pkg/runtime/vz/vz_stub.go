@@ -12,9 +12,10 @@ import (
 
 // Runtime is a stub on non-Apple-Silicon platforms.
 type Runtime struct {
-	Opts     runtime.Options
-	trace    *Trace
-	traceErr error
+	Opts      runtime.Options
+	trace     *Trace
+	traceErr  error
+	userspace bool
 }
 
 func New(opts runtime.Options) *Runtime {

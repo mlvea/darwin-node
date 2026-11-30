@@ -21,15 +21,17 @@ import (
 	"github.com/mlvea/darwin-node/internal/netutil"
 	"github.com/mlvea/darwin-node/pkg/guest"
 	"github.com/mlvea/darwin-node/pkg/runtime"
+	"github.com/mlvea/darwin-node/pkg/supervisor/netgw"
 	"github.com/mlvea/darwin-node/pkg/types"
 	"github.com/mlvea/darwin-node/pkg/vmidentity"
 )
 
 // Runtime is the production Virtualization.framework backend.
 type Runtime struct {
-	Opts     runtime.Options
-	trace    *Trace
-	traceErr error
+	Opts      runtime.Options
+	trace     *Trace
+	traceErr  error
+	userspace bool
 }
 
 func New(opts runtime.Options) *Runtime {
@@ -71,7 +73,7 @@ func (r *Runtime) Create(ctx context.Context, spec types.VMSpec) (_ runtime.Mach
 			_ = boot.Release()
 		}
 	}()
-	cfg, nic, err := buildConfig(spec, r.Opts, boot, ident)
+	cfg, nic, err := buildConfig(spec, r.Opts, boot, ident, r.userspace)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +122,7 @@ func (r *Runtime) Create(ctx context.Context, spec types.VMSpec) (_ runtime.Mach
 	// The platform config retains the Objective-C identifier. Keep the
 	// Go wrapper alive until that copy has happened.
 	goruntime.KeepAlive(ident)
-	m := &machine{id: spec.ID, spec: spec, vm: vm, token: spec.AgentToken, console: cons, serialLog: logPump, nic: nic, boot: boot, trace: r.trace}
+	m := &machine{id: spec.ID, spec: spec, vm: vm, token: spec.AgentToken, console: cons, serialLog: logPump, nic: nic, boot: boot, trace: r.trace, userspace: r.userspace}
 	nic = nil
 	return m, nil
 }
@@ -190,6 +192,8 @@ type machine struct {
 	nic       *nicFiles
 	boot      vmidentity.Boot
 	trace     *Trace
+	userspace bool
+	gwClose   func() error
 }
 
 func (m *machine) ID() types.MachineID { return m.id }
@@ -205,6 +209,16 @@ func (m *machine) Start(ctx context.Context) error {
 	// Accept starts before the guest can dial. Connections that arrive
 	// with nobody waiting are closed instead of sitting in the vz buffer.
 	m.armVsock(ln)
+	if m.userspace {
+		if err := m.startUserspace(); err != nil {
+			if m.disp != nil {
+				_ = m.disp.Close()
+				m.disp = nil
+			}
+			m.listener = nil
+			return err
+		}
+	}
 	// A nil *serialConsole passed as an io.Closer is not a nil interface.
 	var console io.Closer
 	if m.console != nil {
@@ -224,6 +238,7 @@ func (m *machine) Start(ctx context.Context) error {
 			_ = m.serialLog.Close()
 			m.serialLog = nil
 		}
+		m.stopUserspace()
 		return err
 	}
 	m.started = started
@@ -282,6 +297,7 @@ func (m *machine) Stop(ctx context.Context, graceful time.Duration) error {
 		_ = m.serialLog.Close()
 		m.serialLog = nil
 	}
+	m.stopUserspace()
 	if m.nic != nil {
 		m.nic.Close()
 		m.nic = nil
@@ -404,7 +420,7 @@ func (m *machine) Console() (io.ReadWriteCloser, error) {
 	return m.console, nil
 }
 
-func buildConfig(spec types.VMSpec, opts runtime.Options, cold vmidentity.Boot, ident *vz.MacMachineIdentifier) (*vz.VirtualMachineConfiguration, *nicFiles, error) {
+func buildConfig(spec types.VMSpec, opts runtime.Options, cold vmidentity.Boot, ident *vz.MacMachineIdentifier, userspace bool) (*vz.VirtualMachineConfiguration, *nicFiles, error) {
 	boot, err := vz.NewMacOSBootLoader()
 	if err != nil {
 		return nil, nil, err
@@ -417,7 +433,7 @@ func buildConfig(spec types.VMSpec, opts runtime.Options, cold vmidentity.Boot, 
 	if err := attachGraphics(cfg, spec.Graphics); err != nil {
 		return nil, nil, err
 	}
-	nic, err := attachNetwork(cfg, spec, opts)
+	nic, err := attachNetwork(cfg, spec, opts, userspace)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -462,12 +478,16 @@ func attachGraphics(cfg *vz.VirtualMachineConfiguration, g types.Graphics) error
 	return nil
 }
 
-func attachNetwork(cfg *vz.VirtualMachineConfiguration, spec types.VMSpec, opts runtime.Options) (*nicFiles, error) {
+func attachNetwork(cfg *vz.VirtualMachineConfiguration, spec types.VMSpec, opts runtime.Options, userspace bool) (*nicFiles, error) {
 	var attachment vz.NetworkDeviceAttachment
 	var nic *nicFiles
 	var err error
-	if opts.FileHandleNetwork {
-		nic, attachment, err = newFileHandleAttachment()
+	if userspace || opts.FileHandleNetwork {
+		snd, rcv := 256*1024, 1024*1024
+		if userspace {
+			snd, rcv = netgw.SocketBuf, netgw.SocketBuf
+		}
+		nic, attachment, err = newFileHandleAttachment(snd, rcv)
 	} else if spec.NetworkMode == types.NetworkBridged && spec.BridgeDevice != "" {
 		var found vz.BridgedNetwork
 		for _, b := range vz.NetworkInterfaces() {

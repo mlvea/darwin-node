@@ -17,12 +17,13 @@ func runtimeFor(ctx context.Context, cfg dnconfig.Config) (runtime.Runtime, erro
 		return newRuntime(cfg)
 	}
 	return supervised.New(supervised.Options{
-		RunDir:        sup.RunDir,
-		Spawn:         sup.Spawn,
-		BinaryVersion: dnconfig.Version,
-		VMRuntime:     cfg.Runtime,
-		Deadman:       sup.Deadman,
-		Slots:         cfg.MaxVMs,
-		LogLevel:      cfg.LogLevel,
+		RunDir:           sup.RunDir,
+		Spawn:            sup.Spawn,
+		BinaryVersion:    dnconfig.Version,
+		VMRuntime:        cfg.Runtime,
+		Deadman:          sup.Deadman,
+		Slots:            cfg.MaxVMs,
+		LogLevel:         cfg.LogLevel,
+		UserspaceNetwork: dnconfig.VMNetworkFrom(ctx).Userspace(),
 	}), nil
 }

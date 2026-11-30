@@ -60,6 +60,10 @@ func buildCommand(start starter) (*cobra.Command, *dnconfig.Config, *shutdownGat
 	if err := sup.MergeEnv(); err != nil {
 		return nil, nil, nil, err
 	}
+	vmnet := dnconfig.DefaultVMNetwork()
+	if err := vmnet.MergeEnv(); err != nil {
+		return nil, nil, nil, err
+	}
 	var standalone bool
 	gate := newShutdownGate()
 
@@ -74,8 +78,11 @@ func buildCommand(start starter) (*cobra.Command, *dnconfig.Config, *shutdownGat
 			if err := sup.Validate(); err != nil {
 				return err
 			}
+			if err := vmnet.Validate(sup); err != nil {
+				return err
+			}
 			observability.SetupSlog(cfg.LogLevel)
-			ctx := dnconfig.WithSupervisor(cmd.Context(), sup)
+			ctx := dnconfig.WithVMNetwork(dnconfig.WithSupervisor(cmd.Context(), sup), vmnet)
 			if sup.Role == dnconfig.RoleSupervisor {
 				return runSupervisor(ctx, cfg, sup)
 			}
@@ -126,6 +133,7 @@ func buildCommand(start starter) (*cobra.Command, *dnconfig.Config, *shutdownGat
 	registerImagePolicyFlags(cmd, &cfg)
 	registerHardwareFlags(cmd, &cfg)
 	registerSupervisorFlags(cmd, &sup)
+	registerVMNetworkFlags(cmd, &vmnet)
 
 	cmd.AddCommand(cmdDebugDump(&cfg))
 	cmd.AddCommand(cmdConsole(&cfg))
