@@ -477,7 +477,14 @@ manifest. It has not been applied to a live API server.
   by the layer title `disk.img`. A pull that does not materialize
   `disk.img` fails. The name check above is not that media-type check.
 - Image signature checks are opt-in. With no policy file the node still
-  pulls any image admission allowed. See [image-signing.md](image-signing.md).
+  pulls any image admission allowed. `--image-policy`
+  (`DARWIN_NODE_IMAGE_POLICY`) requires a keyed cosign signature for
+  rules whose `action` is `verify`, before layers are downloaded and
+  before a pod takes a VM slot. A bad signature fails the pod
+  `ImageSignatureInvalid`. A rule that refuses the reference fails it
+  `ImagePolicyDenied`. Both are terminal. See
+  [image-policy.md](image-policy.md). Diagnosis is in
+  [Troubleshooting](image-policy.md#troubleshooting).
 
 ## Projected service account tokens
 

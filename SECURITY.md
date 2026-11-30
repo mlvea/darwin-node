@@ -194,6 +194,13 @@ tab and choose **Report a vulnerability**.
   Equality is allowed. That check adds no privilege. A host smaller
   than 48Gi has to lower one or both values. See
   [docs/memory-reservation.md](docs/memory-reservation.md).
+- `--image-policy` (`DARWIN_NODE_IMAGE_POLICY`) is off when empty.
+  With a policy file, repositories marked `verify` require a keyed
+  cosign signature over the resolved manifest before layers are
+  downloaded. Keyless signing, Fulcio, and Rekor are not used. A
+  missing or bad signature fails the pod `ImageSignatureInvalid`. A
+  rule that refuses the reference fails it `ImagePolicyDenied`. See
+  [docs/image-policy.md](docs/image-policy.md).
 - The node always publishes `darwin.node/os=macos:NoSchedule`, including
   with `--disable-taint`. The label stays `kubernetes.io/os=darwin`.
   Container 0 is admitted by repository name. A custom name needs

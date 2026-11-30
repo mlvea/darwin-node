@@ -11,6 +11,7 @@ make test-short
 - Volume materialization (emptyDir, hostPath, ConfigMap, Secret, projected)
 - Pod status mapping (phases, conditions, Ready gating on agent)
 - Image config parse (Darwin-Node + Agoda media types)
+- Keyed cosign image policy (`pkg/imagepolicy`, `pkg/image`, `pkg/engine`): unsigned and wrong-key pulls fail before blob download, cache hits re-check `provenance.json`, a delta target is checked even when the base is unsigned, and SimVZ records `Failed` / `ImageSignatureInvalid` with no VM and no slot. A signed image booted on a Mac is still hardware-pending. See [image-policy.md](image-policy.md)
 - Node capacity math (reserved CPU/memory)
 - Fake runtime lifecycle (create/start/stop/IP)
 - hostPort conflict detection, and loopback tests for half-close, linger, release on pod teardown, dial timeout, and connection caps (no Apple networking)

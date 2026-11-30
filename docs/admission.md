@@ -83,9 +83,12 @@ metadata:
 ```
 
 The annotation does not bypass the OS checks, and a host path still has
-to be a baked image. Admission does not pull. The registry media type
+to be a baked image. Admission does not pull and does not check
+signatures. The registry media type
 (`application/vnd.darwin-node.macosvm`, or the Agoda type accepted on
-read) is still checked when the image is pulled.
+read) is still checked when the image is pulled. Keyed cosign
+enforcement, when `--image-policy` is set, runs at that pull. See
+[image-policy.md](image-policy.md).
 
 ## One VM budget
 

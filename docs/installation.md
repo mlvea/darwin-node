@@ -162,7 +162,14 @@ after a rotation stay in the renamed file until the job starts again.
 The plist passes `--nodename`, `--log-level`, and `--listen-address`.
 Those flags win over the matching environment variables. Change the
 listen address by editing `--listen-address`. Log level has no
-environment variable.
+environment variable. Image signature enforcement is off until you add
+`--image-policy` to `ProgramArguments`, or
+`DARWIN_NODE_IMAGE_POLICY` under `EnvironmentVariables`. The variable
+is inherited by a slot supervisor, which then refuses to start when
+the file cannot be loaded. The supervisor's own arguments do not
+include the flag. The policy file, key files, and the two pod failure
+reasons are in [image-policy.md](image-policy.md). Diagnosis is in
+[Troubleshooting](image-policy.md#troubleshooting).
 
 The guest-side plist is installed *inside images* by `darwin-image inject-agent`.
 That job does not set `DARWIN_NODE_GUEST_SOFTWARE_PLATFORM`. That variable
@@ -449,7 +456,7 @@ period, or launchd kills the process before that commit runs.
 
 `config.Config` and `config.Supervisor` are separate values. Precedence for both is defaults, then environment variables, then explicit flags. `buildCommand` in `cmd/darwin-node/main.go` calls `Config.MergeEnv` (`pkg/config/env.go`) and `(*Supervisor).MergeEnv` (`pkg/config/supervisor.go`) before the flags are registered, so an omitted flag keeps the environment value and a flag on the command line replaces it. `--help` prints those flag defaults after the environment has been applied. Node defaults come from `config.Default()` in `pkg/config/config.go`. Supervisor defaults come from `config.DefaultSupervisor()`.
 
-A value that `Config.MergeEnv` or `(*Supervisor).MergeEnv` cannot parse is an error before flags are parsed, including before `--help`. For the node config that is a bad integer, duration, Kubernetes quantity, or graphics string, and `DARWIN_NODE_IMAGE_GC`, `DARWIN_NODE_ROTATE_SERVER_CERTIFICATES`, or `DARWIN_NODE_ROTATE_CLIENT_CERTIFICATES` set to anything other than `true`, `1`, `false`, or `0`. For the supervisor config it is a non-integer `DARWIN_NODE_SLOT` or a `DARWIN_NODE_VM_SUPERVISOR_DEADMAN` that is not a Go duration. A value that parses and then fails `Validate` (`pkg/config/validate.go` for the node, `(*Supervisor).Validate` for the supervisor) is an error when the command runs. The flag is already applied, so it can stand in for an environment value that would not validate. Node `Validate` rejects max VMs outside 1 or 2, warm slots outside 0–2, an unknown runtime or network mode, bridged mode with no interface, a negative duration, image GC thresholds out of range, a metrics address that is not `host:port` while metrics are on, a cache-writer entry that is not a namespace or `namespace/serviceaccount`, any non-empty `DARWIN_NODE_SSH_PASSWORD` or `VZ_SSH_PASSWORD`, client certificate rotation without `--bootstrap-kubeconfig`, either rotation flag with an empty cert directory, and, on darwin, a memory budget where reserved memory plus twice `--slot-memory-cap` exceeds `hw.memsize` (equality is allowed; non-darwin skips that comparison). Combining a rotation flag with `--standalone` is rejected in `cmd/darwin-node` before the process joins. Supervisor `Validate` is described with the supervisor table below.
+A value that `Config.MergeEnv` or `(*Supervisor).MergeEnv` cannot parse is an error before flags are parsed, including before `--help`. For the node config that is a bad integer, duration, Kubernetes quantity, or graphics string, and `DARWIN_NODE_IMAGE_GC`, `DARWIN_NODE_ROTATE_SERVER_CERTIFICATES`, or `DARWIN_NODE_ROTATE_CLIENT_CERTIFICATES` set to anything other than `true`, `1`, `false`, or `0`. For the supervisor config it is a non-integer `DARWIN_NODE_SLOT` or a `DARWIN_NODE_VM_SUPERVISOR_DEADMAN` that is not a Go duration. A value that parses and then fails `Validate` (`pkg/config/validate.go` for the node, `(*Supervisor).Validate` for the supervisor) is an error when the command runs. The flag is already applied, so it can stand in for an environment value that would not validate. Node `Validate` rejects max VMs outside 1 or 2, warm slots outside 0–2, an unknown runtime or network mode, bridged mode with no interface, a negative duration, image GC thresholds out of range, a metrics address that is not `host:port` while metrics are on, a cache-writer entry that is not a namespace or `namespace/serviceaccount`, any non-empty `DARWIN_NODE_SSH_PASSWORD` or `VZ_SSH_PASSWORD`, client certificate rotation without `--bootstrap-kubeconfig`, either rotation flag with an empty cert directory, an `--image-policy` / `DARWIN_NODE_IMAGE_POLICY` path that is missing, empty, malformed, or names a key that cannot be read, and, on darwin, a memory budget where reserved memory plus twice `--slot-memory-cap` exceeds `hw.memsize` (equality is allowed; non-darwin skips that comparison). Combining a rotation flag with `--standalone` is rejected in `cmd/darwin-node` before the process joins. Supervisor `Validate` is described with the supervisor table below.
 
 The first table is every variable `Config.MergeEnv` reads (`pkg/config/env.go`). The flag column is the matching `buildCommand` flag in `cmd/darwin-node/main.go`. Where that column is empty, there is no flag. The supervisor table is every variable `(*Supervisor).MergeEnv` reads. The "flags with no environment variable" table is every `buildCommand` flag that `MergeEnv` does not read. `DARWIN_NODE_ALLOW_LEGACY_GUEST` and `DARWIN_NODE_GUEST_SOFTWARE_PLATFORM` are outside `pkg/config`; they are listed after the supervisor table.
 
@@ -500,6 +507,7 @@ Host keep-away is subtracted from Allocatable. The defaults are 2 CPUs, 12Gi of 
 | `DARWIN_NODE_IMAGE_DISK_HEADROOM` | 10GiB | `--image-disk-headroom` | Free bytes that must remain on the cache filesystem after an image write (`10 << 30` bytes) |
 | `DARWIN_NODE_IMAGE_PULL_TIMEOUT` | `30m` | `--image-pull-timeout` | Deadline for one image pull |
 | `DARWIN_NODE_IMAGE_READ_STALL` | `2m` | `--image-read-stall` | Fail a pull when a registry read makes no progress for this long |
+| `DARWIN_NODE_IMAGE_POLICY` | empty (off) | `--image-policy` | Path to an image trust policy (YAML or JSON). Empty allows every admitted image. An omitted flag keeps this variable. A non-empty path that is missing, empty, malformed, or names an unreadable key fails `Validate` before the process serves. Registered by `registerImagePolicyFlags` after `MergeEnv`. See [image-policy.md](image-policy.md) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | empty |  | Turns on OpenTelemetry trace export |
 | `DARWIN_NODE_ENABLE_SSH_FALLBACK` | `false` |  | `true` or `1` turns on SSH for images with no agent |
 | `DARWIN_NODE_SSH_USER` | empty |  | SSH user. `VZ_SSH_USER` is used when this is empty |
@@ -623,6 +631,18 @@ does not call `SetSkewNodeClient` afterwards, so a skew hold in that
 process does not read the Node. See
 [vm-supervisor-versioning.md](vm-supervisor-versioning.md) and
 [security.md](security.md).
+
+`imagePolicy.enabled` (default `false`) renders a ConfigMap named
+`imagePolicy.name` (`darwin-node-image-policy`) whose `data.policy.yaml`
+is `imagePolicy.policy`. The annotation `darwin.node/mount-path` is
+`imagePolicy.mountPath` (`/etc/darwin-node/image-policy.yaml`). The
+chart has no node pod, so it does not mount that ConfigMap and does
+not pass `--image-policy`. Copy `policy.yaml` to `mountPath` on the
+Mac, copy any `path:` public keys beside it, and set the flag or
+`DARWIN_NODE_IMAGE_POLICY` on the launchd job. An empty policy string
+still renders, and the node refuses to start on an empty file. The
+worked file, the key copy, and the helm command are in
+[image-policy.md](image-policy.md#helm).
 
 ## Homebrew (sketch)
 

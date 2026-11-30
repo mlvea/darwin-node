@@ -54,6 +54,7 @@ TLS and the kubelet client CA already have their own files (`tls.go`,
 | Concern | File |
 | --- | --- |
 | `main` and flag registration | `main.go` |
+| `--image-policy` | `image_policy.go` |
 | Process wiring and the virtual-kubelet run | `run.go` |
 | `console` command | `console_cmd.go` |
 | `debug-dump` command | `debug_cmd.go` |
