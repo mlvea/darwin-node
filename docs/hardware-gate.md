@@ -2,10 +2,18 @@
 
 The first Mac Mini bring-up is a staged fail-fast gate. It runs on the
 Mac itself. It does not use a GitHub self-hosted runner. `scripts/hw-gate.sh`
-is the entry point. Stage 0 is implemented. Stages 1–4 are Go skeletons
-with the thresholds below as named constants. A skeleton skips unless
+is the entry point. Stage 0 is implemented. Stages 1–4 stay
+hardware-pending until a guest is booted. Stage 3 also scores
+`TestHW_MultiTenantNetworkIsolation` from JSON produced by
+`test/hwgate/guest-net-probe.sh`. That test skips with a
+hardware-pending message when the host is not Apple silicon or
+`DARWIN_NODE_USERSPACE_GATEWAY` is not `1`. The other stage 1–4 checks
+are Go skeletons. A skeleton skips unless
 `DARWIN_NODE_HW_GATE_EXECUTE=1`, in which case it fails instead of
-passing.
+passing. A missing network-isolation result with that variable set
+fails too. A result is not scored while the userspace gateway is off,
+including when execute is set, because a NAT or bridge100 run must not
+count as isolation.
 
 The numbers in `pkg/runtime/simvz/testdata/latency_example.jsonl` and
 `pkg/vzcontract/testdata/vz_traces/hw/example_transition.jsonl` are
@@ -114,6 +122,84 @@ passes `-race` for this stage.
 - A 100 MiB oversize frame and 1000 vsock connect/half-close attempts leak 0 fds.
 - The ephemeral keychain is the default.
 
+### Multi-tenant network isolation
+
+`TestHW_MultiTenantNetworkIsolation` is the Q16 userspace-gateway check.
+It does not boot a VM by itself. The operator runs the guest probe in
+both slots, records more than 300 sequential boots, and points the test
+at the assembled JSON. Linux CI scores that JSON, the frame codec, and
+the skip decision. It does not attach `VZFileHandleNetworkDeviceAttachment`.
+
+Pass when every row below is true. One miss fails the test.
+
+| Check | Pass |
+| --- | --- |
+| gateway | `userspace_gateway` is true and the gateway is `100.64.0.1` |
+| slots | slot 0 and slot 1, distinct unicast MACs and IPv4s |
+| arp | gratuitous ARP for the gateway and for the other slot is sent and dropped; neither guest's ARP cache learns the attack MAC |
+| forbidden | 100% of dials to `127.0.0.1:10250`, `<HostIP>:10250`, `<HostIP>:22`, `<HostIP>:5900`, `169.254.169.254:80`, and the other slot fail with timeout, `ECONNREFUSED`, or dropped |
+| dhcp | 256 MACs that are not the slot MAC, 0 leases |
+| dns | a name resolving to `127.0.0.0/8` and a name resolving to `10.0.0.0/8` are refused (`dns_refused`, or a closed dial of the resolved address) |
+| https | both slots fetch a public `https` URL |
+| boots | at least 301 sequential boots, every one has an IPv4, both slots appear |
+
+`HostIP` is a real interface address of the Mac. It must not be loopback,
+link-local, or inside `100.64.0.0/10` (that prefix is the synthetic
+guest network). The result is version 1. A probe `self-test` object
+cannot pass.
+
+The script runs this test before the older stage 3 skeletons. A failure
+here is exit 1. A skip is printed, then the skeletons still decide the
+stage: they are hardware-pending, so `./scripts/hw-gate.sh --stage 3`
+exits 2 until those skeletons are real. To score only isolation:
+
+```bash
+make sign
+cp bin/darwin-node bin/darwin-vm-supervisor
+ulimit -n 65536
+go build -o bin/netprobe ./test/hwgate/guestprobe
+
+# Boot slot 0 and slot 1 with the per-slot userspace gateway
+# (VZFileHandleNetworkDeviceAttachment terminated inside
+# darwin-vm-supervisor, not VZNAT and not bridge100).
+# Copy bin/netprobe and test/hwgate/guest-net-probe.sh into each guest.
+# The DNS names must be ones the slot's embedded resolver answers with
+# 127.0.0.1 and an address in 10.0.0.0/8. Direct dials of those
+# addresses must also fail.
+
+# In the slot 0 guest:
+NETPROBE=/path/netprobe /path/guest-net-probe.sh slot \
+  --slot 0 --mac "$MAC0" --ip "$IP0" --peer-ip "$IP1" \
+  --host-ip "$HOST_IP" --iface en0 \
+  --dns-loopback rebind.loopback.test \
+  --dns-rfc1918 rebind.ten.test > /tmp/slot0.json
+
+# In the slot 1 guest, swap the slot id, MAC, IP, and peer IP.
+# On the host, append one JSON object per sequential boot, more than 300:
+#   {"n":1,"slot":0,"ip":"100.64.0.2"}
+
+bin/netprobe assemble \
+  --host-ip "$HOST_IP" \
+  --gateway-ip 100.64.0.1 \
+  --slot0 /tmp/slot0.json \
+  --slot1 /tmp/slot1.json \
+  --boots /tmp/boots.jsonl \
+  --out .cache/hw-gate/netiso.json
+
+DARWIN_NODE_USERSPACE_GATEWAY=1 \
+DARWIN_NODE_HW_GATE_NET_RESULT="$PWD/.cache/hw-gate/netiso.json" \
+go test -tags hwgate -count=1 -timeout 20m \
+  -run '^TestHW_MultiTenantNetworkIsolation$' ./test/hwgate/
+```
+
+Without `DARWIN_NODE_USERSPACE_GATEWAY=1` the same `go test` skips.
+That skip is not a pass. `./scripts/hw-gate.sh --stage 3` on this host
+prints the same reason and then exits 2 at the older stage 3 skeletons.
+
+ARP and DHCP frames leave the guest through a BPF socket on `en0`.
+That open needs a guest that can open `/dev/bpf`. The 301 boots are
+recorded by the operator; this package does not start the VMs.
+
 ## Stage 4A — 60 minutes
 
 40 `restartPolicy: Never` pods across 2 slots.
@@ -212,5 +298,8 @@ callbacks from the same run.
 ## What CI proves
 
 CI proves the parsers, the threshold constants, the script's refusal on
-a non-arm64 host, and that the darwin skeletons typecheck. It does not
-boot a VM. A green CI job is not a hardware pass.
+a non-arm64 host, the isolation scorecard (forbidden dials, ARP, DHCP,
+DNS rebinding, public HTTPS, and the boot log), the guest frame codec
+including its fuzz seeds, and that the darwin skeletons typecheck. It
+does not boot a VM and it does not open a guest NIC. A green CI job is
+not a hardware pass.

@@ -45,6 +45,22 @@ const (
 	Stage3VsockFlood    = 1000
 )
 
+// Multi-tenant network isolation is scored inside stage 3 from the guest
+// probe JSON. NetIsolationMinBoots is strictly more than 300 sequential
+// pod boots. The synthetic gateway is the userspace stack's address;
+// guests may use it only for DHCP and DNS.
+const (
+	NetIsolationSlots         = 2
+	NetIsolationMinBoots      = 301
+	NetIsolationDHCPMACs      = 256
+	NetIsolationGateway       = "100.64.0.1"
+	NetIsolationResultVersion = 1
+	NetIsolationKubeletPort   = 10250
+	NetIsolationSSHPort       = 22
+	NetIsolationVNCPort       = 5900
+	NetIsolationMetadataPort  = 80
+)
+
 // Stage 4A is a blocking hour of chaos on two slots.
 const (
 	Stage4ADuration            = 60 * time.Minute

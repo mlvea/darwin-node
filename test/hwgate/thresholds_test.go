@@ -69,4 +69,22 @@ func TestStageThresholdsFitFuzzerDeadlines(t *testing.T) {
 	if Stage3Concurrent+Stage3Sequential != Stage3Pods {
 		t.Fatalf("stage 3 pods %d concurrent %d sequential %d", Stage3Pods, Stage3Concurrent, Stage3Sequential)
 	}
+	if NetIsolationSlots != 2 {
+		t.Fatalf("net isolation slots %d", NetIsolationSlots)
+	}
+	if NetIsolationSlots != VMSlots {
+		t.Fatalf("net isolation slots %d vm slots %d", NetIsolationSlots, VMSlots)
+	}
+	if NetIsolationMinBoots <= 300 {
+		t.Fatalf("sequential boots %d, want more than 300", NetIsolationMinBoots)
+	}
+	if NetIsolationDHCPMACs != 256 {
+		t.Fatalf("dhcp macs %d", NetIsolationDHCPMACs)
+	}
+	if NetIsolationGateway != "100.64.0.1" || NetIsolationResultVersion != 1 {
+		t.Fatalf("gateway %s version %d", NetIsolationGateway, NetIsolationResultVersion)
+	}
+	if NetIsolationKubeletPort != 10250 || NetIsolationSSHPort != 22 || NetIsolationVNCPort != 5900 || NetIsolationMetadataPort != 80 {
+		t.Fatal("forbidden ports drifted")
+	}
 }
