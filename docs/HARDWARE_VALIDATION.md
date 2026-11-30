@@ -50,10 +50,48 @@ The default trace is `.cache/hw-gate/trace.jsonl` (gitignored).
 | 1 | A stage failed. The script stops at the first failure. |
 | 2 | Stopped at a hardware-pending stage (the test skipped). Not a pass. |
 
-A host that is not `darwin/arm64` exits 2 immediately. Stages 1–4 are
-Go skeletons. They skip unless `DARWIN_NODE_HW_GATE_EXECUTE=1`, in which
-case they fail. `./scripts/hw-gate.sh` with no arguments runs stage 0
-and then exits 2 at stage 1. Exit 2 is not a full pass.
+A host that is not `darwin/arm64` exits 2 immediately. Stages 1, 2, and
+4, and the older stage 3 checks, are Go skeletons. They skip unless
+`DARWIN_NODE_HW_GATE_EXECUTE=1`, in which case they fail.
+`./scripts/hw-gate.sh` with no arguments runs stage 0 and then exits 2
+at stage 1. Exit 2 is not a full pass.
+
+`./scripts/hw-gate.sh --stage 3` runs
+`TestHW_MultiTenantNetworkIsolation` before those skeletons. A failure
+of that test is exit 1. A skip does not end the script. The skeletons
+still skip, so the script exits 2 until they are real. The test skips
+unless the host is Apple silicon (`darwin/arm64`),
+`DARWIN_NODE_USERSPACE_GATEWAY` is `1` or `true`, and
+`DARWIN_NODE_HW_GATE_NET_RESULT` points at JSON assembled from
+`test/hwgate/guest-net-probe.sh`.
+`DARWIN_NODE_HW_GATE_EXECUTE=1` without that result refuses to pass.
+With the gateway variable unset the test skips even when execute is
+set, so a NAT or `bridge100` run is not scored as isolation.
+
+The scorecard passes only when every row is true: the gateway is
+`100.64.0.1` and `userspace_gateway` is true; slot 0 and slot 1 have
+distinct unicast MACs and IPv4 addresses; gratuitous ARP for the
+gateway and for the other slot is sent and dropped; every dial to
+`127.0.0.1:10250`, `<HostIP>:10250`, `<HostIP>:22`, `<HostIP>:5900`,
+`169.254.169.254:80`, and the other slot fails with timeout,
+`ECONNREFUSED`, or dropped; 256 MACs that are not the slot MAC receive
+0 leases; a name resolving into `127.0.0.0/8` and a name resolving into
+`10.0.0.0/8` are refused; both slots fetch a public `https` URL; and at
+least 301 sequential boots each have an IPv4, with both slots present.
+`HostIP` is a real interface address of the Mac, outside loopback,
+link-local, and `100.64.0.0/10`.
+
+Linux CI scores that JSON, the frame codec (including fuzz seeds), a
+fake guest over a datagram socketpair, and the skip decision. It does
+not attach `VZFileHandleNetworkDeviceAttachment` and it does not boot
+301 VMs. Nothing in this stage has run on a Mac Mini. The guest
+commands and the `go test` line that scores isolation alone are in
+[hardware-gate.md](hardware-gate.md). The gateway those guests would
+use is `--vm-network=userspace`, which is not the default. See
+[egress-gateway.md](egress-gateway.md). v1 pods are egress-only and
+are not Service backends. The compiled `NetPolicySnapshot` is not yet
+enforced. See
+[network-policy-snapshot.md](network-policy-snapshot.md).
 
 Stage 0 (budget 30s) checks all of: entitlement, `ulimit -n` >= 65536,
 unix socket path length, APFS free space, `pmset -g` field `sleep` is 0,
@@ -65,7 +103,7 @@ is exit 1. The numbers for stages 1–4 are in
 ## What you need
 
 - Apple Silicon Mac (`uname -m` prints `arm64`)
-- Go 1.25 or newer (`go version`)
+- Go 1.26.3 (`go 1.26.3` in `go.mod`; `go version`)
 - `codesign` on `PATH`
 - A baked image directory with `disk.img`, `aux.img`, and `config.json`,
   and the guest agent injected, once stages 1–4 boot a guest

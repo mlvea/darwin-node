@@ -203,6 +203,53 @@ protocol; no PVC/CSI. The guest-side check that a read-only virtio-fs
 mount cannot be written is hardware-pending. Details:
 [cache-volumes.md](cache-volumes.md).
 
+## Guest network
+
+v1 pods are egress-only. The pod has no cluster-routable IP and is not
+a Service backend. `--network-mode=nat` (the default) attaches
+`VZNATNetworkDeviceAttachment` when the VM is created in the agent
+process. `--vm-network` is a separate flag. It defaults to `nat`.
+`userspace`, or `DARWIN_NODE_VM_NETWORK=userspace`, requires
+`--vm-supervisor=on` and runs `pkg/supervisor/netgw` inside that slot's
+supervisor: a gVisor netstack, DHCP, ARP, DNS, and a dial-time policy.
+Outbound TCP and UDP are NAT'd by dialing host sockets. The guest lease
+is `100.64.0.2`. Gateway and DNS are `100.64.0.1`. ICMP is not
+forwarded. IPv4 fragments are dropped.
+
+The node agent still receives a dup of the NIC descriptor on the
+existing `AttachChannels` message. It must not read that descriptor
+while the gateway runs. Guest Ethernet is parsed only in the
+supervisor. The checked-in launchd plists do not pass
+`--vm-network=userspace`. The agent appends the flag on the spawn path
+when userspace is on, because launchd does not inherit the agent
+environment.
+
+With the supervisor on and `--vm-network` left at `nat`, the supervisor
+still uses a file-handle NIC and does not start the gateway, so that
+guest has no host network. NAT stays the default until the Mac Mini
+checks in [egress-gateway.md](egress-gateway.md) pass. Those checks
+have not been run.
+
+`pkg/netpolicy` compiles a versioned `NetPolicySnapshot` (cluster DNS,
+ready Service backends, and egress allows). The gateway does not yet
+enforce it. When a Service selector or an ingress NetworkPolicy matches
+a pod on this node, the provider records Warning `EgressOnlyNodeV1`
+and still admits the pod. The chart grants get, list, and watch on
+services, endpointslices, and network policies only when
+`rbac.identity=serviceaccount`. The default node identity does not get
+those rules. See
+[network-policy-snapshot.md](network-policy-snapshot.md).
+
+Hardware-gate stage 3 scores `TestHW_MultiTenantNetworkIsolation` from
+JSON. It skips unless the host is Apple silicon,
+`DARWIN_NODE_USERSPACE_GATEWAY=1`, and
+`DARWIN_NODE_HW_GATE_NET_RESULT` is set.
+`DARWIN_NODE_HW_GATE_EXECUTE=1` without a result refuses to pass.
+`./scripts/hw-gate.sh --stage 3` exits 1 on a failed scorecard and
+exits 2 while the older stage 3 skeletons still skip. Nothing in that
+stage has run on a Mac Mini. See
+[hardware-gate.md](hardware-gate.md). This module requires Go 1.26.3.
+
 ## hostPort and attach
 
 `hostPort` is a userspace TCP proxy in `pkg/hostport` from the host port
@@ -403,9 +450,11 @@ still settles `Never` as `HostRebooted`.
 `Connect` during `Start` on real Virtualization.framework is
 hardware-pending. The guest agent still dials the host, while
 `AttachChannels` dials the guest, and those meet
-when the guest listens. The datagram descriptor is handed to the agent
-and is not bridged, so a guest booted with the flag on has no host
-network. The lease does not store the guest-agent token. On reattach
+when the guest listens. The datagram descriptor is handed to the agent. The agent must not
+read it. With `--vm-network` left at `nat`, it is not bridged, so a
+guest booted with the flag on has no host network.
+`--vm-network=userspace` runs the gateway inside the supervisor. See
+[Guest network](#guest-network). The lease does not store the guest-agent token. On reattach
 the engine reads `cache/pods/<uid>/control/agent-token`. `PauseAndSaveVM`
 returns the framework error on macOS 13; the save API is macOS 14, and
 the minimum stays macOS 13. LaunchAgents, `launchctl`, and these
@@ -502,6 +551,8 @@ that flag.
 | `pkg/runtime/simvz` | Linux stand-in that opens real sockets. See [simvz.md](simvz.md). Not selected by `--runtime` |
 | `pkg/runtime/supervised` | Agent-side adapter for `--vm-supervisor=on`. First attach and `Recover` call `supervisor.Adopt` (a fresh Connect over `SCM_RIGHTS`) |
 | `pkg/supervisor` | Slot control socket, `supervisor.Adopt`, boot lease, peer-uid check, edge-triggered death watch. See [vm-supervisor.md](vm-supervisor.md) |
+| `pkg/supervisor/netgw` | Per-slot userspace egress gateway (gVisor netstack, DHCP, ARP, DNS, dial policy). Started only for `--vm-network=userspace`. See [egress-gateway.md](egress-gateway.md) |
+| `pkg/netpolicy` | Compiles a versioned `NetPolicySnapshot`. The gateway does not yet enforce it. See [network-policy-snapshot.md](network-policy-snapshot.md) |
 | `pkg/guest` | Agent protocol, client, server, transports |
 | `pkg/capacity` | Slot table, fail-closed acquire/release |
 | `pkg/image` | OCI pull/cache/verify. Pod overlays are per-file `clonefile` of `disk.img` and `aux.img`. See [pod-disk-clone.md](pod-disk-clone.md) |
@@ -513,7 +564,7 @@ that flag.
 | `pkg/sidecar` | Host containers |
 | `pkg/event` | Kubernetes events |
 | `pkg/observability` | slog, Prometheus, OpenTelemetry |
-| `pkg/config` | Flags, env, file |
+| `pkg/config` | Flags, env, file. `--vm-network` lives in `vmnetwork.go` and is not a field of `Config` |
 | `pkg/nodecert` | Opt-in CSR bootstrap and rotation for the node client and the kubelet serving certificate. See [node-certificates.md](node-certificates.md) |
 
 ## Extension points (CRDs later)
@@ -525,7 +576,7 @@ directly. The provider stays the Kubernetes *Pod* API.
 ## Trust boundaries
 
 - Host agent is a privileged, entitled process (Virtualization, optional vmnet).
-- With `--vm-supervisor=on`, the run directory (mode `0700`, owned by the service uid) and a same-uid peer check on the control socket are the local trust boundary for that VM. The in-process path is unchanged while the flag is off.
+- With `--vm-supervisor=on`, the run directory (mode `0700`, owned by the service uid) and a same-uid peer check on the control socket are the local trust boundary for that VM. The in-process path is unchanged while the flag is off. Guest Ethernet for `--vm-network=userspace` is parsed in the supervisor, not in the agent that holds kubelet credentials. The agent must not read the NIC dup while that gateway runs. See [egress-gateway.md](egress-gateway.md).
 - Guest agent runs as root *inside* the VM, not on the host. `Adopt` does not change that: the host checks the proof and rejects a reused sample. See [guest-adopt.md](guest-adopt.md).
 - vsock is host-process-only. The guest agent has no TCP transport.
   Guest-reported metrics and status text are untrusted.

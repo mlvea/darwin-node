@@ -99,9 +99,19 @@ hardware-pending.
 These paths compile for `darwin/arm64` and have not been run on Apple
 hardware:
 
-- A file-handle NIC moving frames. The socketpair and
-  `VZFileHandleNetworkDeviceAttachment` call are in place. The agent
-  does not bridge those frames to host NAT.
+- A file-handle NIC moving frames on a Mac. The socketpair and
+  `VZFileHandleNetworkDeviceAttachment` call are in place. With
+  `--vm-network` left at `nat`, the agent does not bridge those frames
+  to host NAT. `--vm-network=userspace` starts `pkg/supervisor/netgw`
+  on that socketpair inside the supervisor. Linux tests drive a fake
+  guest over a socketpair (DHCP, ARP spoof drop, DNS rebinding, host
+  and `:10250` and IMDS blocks, cross-slot isolation, the conntrack
+  cap). They do not attach `VZFileHandleNetworkDeviceAttachment`. The
+  agent receives a dup of the NIC descriptor and must not read it
+  while the gateway runs. ICMP is not forwarded and IPv4 fragments
+  are dropped. The static launchd plists do not pass the flag. Nothing
+  in this path has run on a Mac Mini. See
+  [egress-gateway.md](egress-gateway.md).
 - `VirtioSocketDevice.Connect` on the Virtualization queue, and taking
   the unix descriptor out of the unexported `rawConn` field. `Connect`
   has no context. Today's guest dials the host, so `Connect` completes
@@ -298,7 +308,38 @@ ulimit -n 65536
 ```
 
 `make soak` with no `IMAGE`, and `go test` on Linux, stay green without
-that gate. They do not mark it done. The fault-free
+that gate. They do not mark it done.
+
+Stage 3 also runs `TestHW_MultiTenantNetworkIsolation` before the older
+skeletons. The scorecard covers ARP spoof of the neighbour and the
+gateway, dials to `127.0.0.1:10250`, `<HostIP>:10250`, `<HostIP>:22`,
+`<HostIP>:5900`, `169.254.169.254:80`, and the other slot, a 256-MAC
+DHCP exhaustion loop, DNS rebinding into `127.0.0.0/8` and
+`10.0.0.0/8`, public HTTPS in both slots, and more than 300 sequential
+boots that each received an address. Linux CI scores fixture JSON, the
+Ethernet/ARP/DHCP codec (including fuzz seeds), a fake guest over a
+datagram socketpair, and the skip decision. It does not boot a VM.
+
+The darwin test skips unless the host is `darwin/arm64`,
+`DARWIN_NODE_USERSPACE_GATEWAY` is `1` or `true`, and
+`DARWIN_NODE_HW_GATE_NET_RESULT` points at the assembled JSON.
+`DARWIN_NODE_HW_GATE_EXECUTE=1` without a result refuses to pass
+(`GateRefuse`). With the gateway variable unset the test skips even
+when execute is set, so a NAT or `bridge100` run is not scored as
+isolation. `./scripts/hw-gate.sh --stage 3` runs that test first. A
+failure is exit 1. A skip is printed and the older stage 3 skeletons
+still decide the stage. Those skeletons skip, so the script exits 2
+until they are real. Isolation alone can be scored with the `go test`
+command in [hardware-gate.md](hardware-gate.md). Nothing in this stage
+has run on a Mac Mini.
+
+`pkg/netpolicy` tests compile a `NetPolicySnapshot` and check
+`AllowGuest`. The provider test records Warning `EgressOnlyNodeV1`
+and checks that `CreatePod` still accepts the pod. The gateway does
+not yet enforce the snapshot. See
+[network-policy-snapshot.md](network-policy-snapshot.md).
+
+The fault-free
 `FuzzNodeLifecycle` replay list is
 `pkg/provider/testdata/fuzz/node_lifecycle_hardware.jsonl`
 (`TestNodeLifecycleHardwareReplay`, `darwin && arm64`). That run is
@@ -390,7 +431,7 @@ same `go test` line as the two test jobs.
 | `test (linux)` | `ubuntu-latest` | `go vet ./...`, `go test ./... -short -count=1 -race -timeout 600s` |
 | `kubelet auth envtest` | `ubuntu-latest` | `make test-kubelet-auth` |
 | `lint` | `ubuntu-latest` | golangci-lint v2.12.2 with [`.golangci.yml`](../.golangci.yml) |
-| `govulncheck` | `ubuntu-latest` | govulncheck v1.7.0. It reports findings. On Go 1.25 the job stays green for the known standard-library and dependency issues whose published fixes need Go 1.26. |
+| `govulncheck` | `ubuntu-latest` | govulncheck v1.7.0. Exit code 3 (findings reported) is printed and does not fail the job. The workflow message still describes that set as the Go 1.25 standard-library and dependency findings. The module requires Go 1.26.3 (`go 1.26.3` in `go.mod`). |
 | `e2e (self-hosted)` | `[self-hosted, macOS, ARM64, darwin-node-e2e]` | `go test ./... -count=1 -timeout 120s`, including clonefile. Only on `workflow_dispatch`. No runner is attached, so the job does not run. |
 
 Hosted macOS runners are themselves VMs and cannot boot a macOS guest, so
