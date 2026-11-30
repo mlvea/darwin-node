@@ -11,6 +11,9 @@
 - For sidecars: a Docker daemon (Colima, Docker Desktop, or equivalent).
 - Codesigning: ad-hoc is enough for NAT. Bridged networking needs Apple-approved
   `com.apple.vm.networking`.
+- Go **1.26.3** (`go 1.26.3` in `go.mod`). The userspace egress gateway
+  imports gVisor, and this module builds with that Go version. CI uses
+  `go-version-file: go.mod`.
 
 ## Build
 
@@ -276,8 +279,10 @@ under `/var/log/darwin-node/` are unchanged.
 Real LaunchAgent install, `launchctl kickstart`, codesign of the running
 binary, and Virtualization.framework behaviour are hardware-pending. CI
 checks the plist text. It does not boot launchd or a VM. The pending
-framework paths are a file-handle NIC that actually moves frames (the
-agent does not bridge those frames to host NAT yet),
+framework paths are a file-handle NIC that actually moves frames (with
+`--vm-network` left at `nat`, the agent does not bridge those frames
+to host NAT; `--vm-network=userspace` is the opt-in gateway and has
+not been run on a Mac Mini, see [egress-gateway.md](egress-gateway.md)),
 `VirtioSocketDevice.Connect` on the Virtualization queue (today's guest
 dials the host, so `Connect` completes when the guest listens), and
 `Pause` plus `SaveMachineStateToPath` (the save API is macOS 14; on
@@ -353,9 +358,12 @@ open. [vm-supervisor.md](vm-supervisor.md) records the same open items.
   [vm-supervisor-recovery.md](vm-supervisor-recovery.md).
 - The guest agent still dials the host. `AttachChannels` dials the
   guest. Those meet when the guest listens.
-- The datagram descriptor is handed to the agent and is not bridged to
-  host NAT. A guest booted with the flag on has no host network until
-  that bridge exists.
+- The datagram descriptor is handed to the agent. The agent must not
+  read it. With `--vm-network` left at `nat`, it is not bridged to
+  host NAT, so a guest booted with the flag on has no host network.
+  `--vm-network=userspace` runs the per-slot egress gateway inside the
+  supervisor. The static plists under `deploy/launchd` do not pass
+  that flag. See [egress-gateway.md](egress-gateway.md).
 - The supervised machine does not expose the serial console.
   `--serial-console` on the in-process runtime is unchanged.
 - macOS 13 cannot save a paused VM. The save API is macOS 14. The
@@ -563,6 +571,34 @@ These are not fields of `config.Config` or `config.Supervisor`, and they have no
 | `DARWIN_NODE_ALLOW_LEGACY_GUEST` | off | `1` or `true` (any case) skips `Adopt` or `EphemeralKeychain` only when the guest has no `adopt` or `ephemeral-keychain` capability, or answers `unknown_method`. Any other Adopt or keychain error still fails the pod. Read by `pkg/engine`. See [Guest Adopt](#guest-adopt) and [guest-keychain.md](guest-keychain.md) |
 | `DARWIN_NODE_GUEST_SOFTWARE_PLATFORM` | off | `1` or `true` (any case) makes `darwin-guest-agent` use the in-memory Adopt and keychain platforms. SimVZ sets it on the test child. The guest-image launchd job does not set it. Setting it inside a VM skips the real reseed and the real keychain |
 
+### VM network
+
+`(*VMNetwork).MergeEnv` in `pkg/config/vmnetwork.go` reads
+`DARWIN_NODE_VM_NETWORK`. It is not a field of `Config` and it is not
+in the tables above. `registerVMNetworkFlags` in
+`cmd/darwin-node/vmnetwork.go` registers `--vm-network`. Precedence is
+the same as the other flags: default, then the environment variable,
+then an explicit flag.
+
+| Variable | Default | Flag | Meaning |
+|---|---|---|---|
+| `DARWIN_NODE_VM_NETWORK` | `nat` | `--vm-network` | `nat` keeps `VZNATNetworkDeviceAttachment` on the in-process runtime. `userspace` runs the per-slot gVisor egress gateway inside the supervisor and requires `--vm-supervisor=on` on the agent. The supervisor process accepts the flag on its own. An unknown value fails `Validate` |
+
+v1 pods are egress-only: no cluster-routable pod IP, and the pod is not
+a Service backend. The guest lease under userspace is `100.64.0.2`.
+Gateway and DNS are `100.64.0.1`. ICMP is not forwarded. IPv4 fragments
+are dropped. The node agent receives a dup of the NIC descriptor and
+must not read it while the gateway runs. When the agent spawns a
+supervisor with userspace on, it appends `--vm-network=userspace`,
+because launchd does not inherit the agent environment. The static
+plists in `deploy/launchd` (`io.darwin-node.node.plist` and the
+historical `io.darwin-node.slot-*.plist` files) do not pass the flag.
+`pkg/netpolicy` compiles a `NetPolicySnapshot` that the gateway does
+not yet enforce. NAT stays the default until the Mac Mini checks in
+[egress-gateway.md](egress-gateway.md) pass. Those checks have not
+been run. See also
+[network-policy-snapshot.md](network-policy-snapshot.md).
+
 ## Helm (optional skeleton)
 
 `deploy/helm/darwin-node` (chart 0.3.1, app version 0.3.0) installs RBAC for the Mac fleet.
@@ -609,6 +645,17 @@ supervisor-skew cordon is a JSON patch of the node object
 `patch` on `nodes`. The agent does not call update. The rule is
 cluster-wide, and NodeRestriction does not apply to a ServiceAccount,
 so this account can change any node's spec. Prefer `rbac.identity=node`.
+
+That ClusterRole also grants `get`, `list`, and `watch` on `services`,
+on `endpointslices` (`discovery.k8s.io`), and on `networkpolicies`
+(`networking.k8s.io`), plus `get`, `list`, and `watch` on `namespaces`
+and `list` and `watch` on `nodes`. Those reads feed the egress-only
+warning and `NetPolicySnapshot`. They are rendered only when
+`rbac.identity=serviceaccount`. The default `node` identity renders no
+Role and does not receive them. The Node authorizer may already allow
+Services. It does not grant EndpointSlices, NetworkPolicies, or
+namespace label reads through this chart. See
+[network-policy-snapshot.md](network-policy-snapshot.md).
 
 The default identity renders no ClusterRole. The Mac is
 `system:node:<nodename>` in `system:nodes`. On Kubernetes 1.32 and 1.35 the

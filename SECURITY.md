@@ -207,5 +207,61 @@ tab and choose **Report a vulnerability**.
   `darwin.node/disk-image: "true"`. The pull still requires a darwin-node
   or Agoda disk layer, or a layer titled `disk.img`. See
   [docs/admission.md](docs/admission.md).
+- v1 pods are egress-only. There is no cluster-routable pod IP, and the
+  pod is not a Service backend. When a Service selector matches a pod
+  on this node, or a NetworkPolicy with a non-empty ingress rule
+  selects one, the agent records Warning `EgressOnlyNodeV1` with
+  message `darwin-node v1 pods are egress-only and cannot serve as Service ingress backends`.
+  The pod is still admitted. The same pod and object are not warned
+  again until the match disappears and returns. `pkg/netpolicy` compiles
+  a `NetPolicySnapshot`. The gateway does not yet enforce it. See
+  [docs/network-policy-snapshot.md](docs/network-policy-snapshot.md).
+- `--vm-network` defaults to `nat` (`VZNATNetworkDeviceAttachment`).
+  `--vm-network=userspace` or `DARWIN_NODE_VM_NETWORK=userspace` runs a
+  per-slot gVisor egress gateway inside that slot's
+  `darwin-node --role=supervisor` and requires `--vm-supervisor=on`.
+  DHCP offers `100.64.0.2`. Gateway and DNS are `100.64.0.1`. ICMP is
+  not forwarded. IPv4 fragments are dropped. Hard denies, which an
+  allow CIDR does not lift, are loopback (`127.0.0.0/8`, `::1`),
+  `0.0.0.0/8`, `::`, every address on a host interface on every port
+  (this covers `:10250`, `:22`, and `:5900` on those addresses), and
+  `100.64.0.1` except UDP/67, UDP/53, and TCP/53. Private ranges,
+  link-local (`169.254.0.0/16`, including `169.254.169.254`, and
+  `fe80::/10`), and multicast are denied unless an allow CIDR contains
+  the address. Each slot caps conntrack at 4096 entries, taken before
+  the TCP handshake finishes. UDP idle is 60s. A TCP handshake that
+  does not finish in 30s is reset. The node agent receives a dup of
+  the NIC descriptor on the existing attach message and must not read
+  it while the gateway runs. A read would steal datagrams from the
+  gateway, and the agent process holds kubelet credentials. The static
+  plists in `deploy/launchd` do not pass `--vm-network=userspace`.
+  The agent appends that argument only when it spawns a supervisor
+  with userspace on, because launchd does not inherit the agent
+  environment. Building requires Go 1.26.3. gVisor
+  (`gvisor.dev/gvisor`) is Apache-2.0 and is recorded in
+  [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES). None of this path has
+  been run on a Mac Mini. See
+  [docs/egress-gateway.md](docs/egress-gateway.md).
+- The chart grants get, list, and watch on `services`,
+  `endpointslices` (`discovery.k8s.io`), and `networkpolicies`
+  (`networking.k8s.io`) only when `rbac.identity=serviceaccount`.
+  The default `rbac.identity=node` renders no Role and does not
+  receive those rules. See [docs/security.md](docs/security.md).
+- Hardware-gate stage 3 scores `TestHW_MultiTenantNetworkIsolation`
+  from JSON: ARP spoof of the neighbour and the gateway, dials to
+  `127.0.0.1:10250`, the host on `:10250`, `:22`, and `:5900`,
+  `169.254.169.254:80`, and the other slot, a 256-MAC DHCP exhaustion
+  loop, DNS rebinding into `127.0.0.0/8` and `10.0.0.0/8`, public
+  HTTPS in both slots, and more than 300 sequential boots that each
+  received an address. The darwin test skips unless the host is Apple
+  silicon, `DARWIN_NODE_USERSPACE_GATEWAY` is `1` or `true`, and
+  `DARWIN_NODE_HW_GATE_NET_RESULT` is set.
+  `DARWIN_NODE_HW_GATE_EXECUTE=1` without a result refuses to pass.
+  With the gateway variable unset the test skips even when execute is
+  set. `./scripts/hw-gate.sh --stage 3` exits 1 when that test fails.
+  A skip continues into the older stage 3 skeletons, which still skip,
+  so the script exits 2. Nothing in this stage has run on a Mac Mini.
+  See [docs/hardware-gate.md](docs/hardware-gate.md) and
+  [docs/HARDWARE_VALIDATION.md](docs/HARDWARE_VALIDATION.md).
 
 Operational notes: [docs/security.md](docs/security.md).

@@ -41,7 +41,10 @@ like any other workload.
 | Guest ephemeral keychain | ⏳ Linux and SimVZ use an in-memory keychain. Each pod gets a fresh user keychain; the real `security` output is hardware-pending | [docs/guest-keychain.md](docs/guest-keychain.md) |
 | Node certificates (opt-in, default off) | ⏳ Fake-clientset CSR suite. Mac Mini approval is still manual | [docs/node-certificates.md](docs/node-certificates.md) |
 | Image signatures (`--image-policy`, default off) | ⏳ In-process registry and SimVZ: unsigned images fail `ImageSignatureInvalid` with no blob download, no VM, and no slot. A signed image booted on a Mac Mini has not been run | [docs/image-policy.md](docs/image-policy.md) |
-| Bridged/routed pod networking | ⏳ Design chosen, not built | See [Roadmap](#roadmap) |
+| Userspace egress gateway (`--vm-network=userspace`) | ⏳ Linux socketpair tests. Default remains `--vm-network=nat` (`VZNATNetworkDeviceAttachment`). No Mac Mini run | [docs/egress-gateway.md](docs/egress-gateway.md) |
+| Egress-only pod contract | ⏳ Warning `EgressOnlyNodeV1` when a Service selector or an ingress NetworkPolicy matches a pod on this node. The pod is still admitted. `pkg/netpolicy` compiles a snapshot the gateway does not yet enforce | [docs/network-policy-snapshot.md](docs/network-policy-snapshot.md) |
+| Multi-tenant network isolation (hardware gate stage 3) | ⏳ Scorecard is in tree. It skips unless the host is Apple silicon, `DARWIN_NODE_USERSPACE_GATEWAY=1`, and `DARWIN_NODE_HW_GATE_NET_RESULT` is set. Nothing in this stage has run on a Mac Mini | [docs/hardware-gate.md](docs/hardware-gate.md) |
+| Cluster-routable pod IP | ⏳ Design chosen, not built | See [Roadmap](#roadmap) |
 
 ---
 
@@ -138,9 +141,17 @@ flowchart TD
   whole target disk. Keyed cosign checks are off until `--image-policy`
   is set. See [docs/vm-identity.md](docs/vm-identity.md) and
   [docs/image-policy.md](docs/image-policy.md).
-- **Networking.** NAT by default (laptops, CI). Bridged mode needs the
-  `com.apple.vm.networking` entitlement. `hostPort` is a userspace TCP proxy.
-  The pod IP comes from the guest agent.
+- **Networking.** v1 pods are egress-only: no cluster-routable pod IP, and
+  the pod is not a Service backend. `--network-mode=nat` (the default) uses
+  `VZNATNetworkDeviceAttachment`. Bridged mode needs the
+  `com.apple.vm.networking` entitlement. `--vm-network` defaults to `nat`.
+  `userspace` (or `DARWIN_NODE_VM_NETWORK=userspace`) runs a per-slot gVisor
+  egress gateway inside `darwin-node --role=supervisor` and requires
+  `--vm-supervisor=on`. That mode stays off until the Mac Mini checks in
+  [docs/egress-gateway.md](docs/egress-gateway.md) pass. `hostPort` is a
+  separate userspace TCP proxy. The pod IP comes from the guest agent.
+  The compiled network-policy snapshot is not yet enforced. See
+  [docs/network-policy-snapshot.md](docs/network-policy-snapshot.md).
 - **GPU.** Paravirtual Metal (`VZMacGraphicsDevice`), shared between the VMs.
   There is no PCIe passthrough. `darwin.node/metal` is a scheduling token, not
   isolation.
@@ -155,7 +166,7 @@ More detail: [docs/architecture.md](docs/architecture.md) and the
 | Host | Apple Silicon Mac (`uname -m` → `arm64`). Intel Macs are out of scope. |
 | macOS (host) | **13** (Ventura) or newer. `Available()` in `pkg/runtime/vz` refuses an older host. |
 | macOS (guest) | **13** or newer. The guest agent has no transport except vsock. |
-| Go | **1.25** (`go 1.25.0` in [go.mod](go.mod)). CI uses `go-version-file: go.mod`. |
+| Go | **1.26.3** (`go 1.26.3` in [go.mod](go.mod)). CI uses `go-version-file: go.mod`. The userspace egress gateway imports gVisor, and this module builds with that Go version. |
 | Signing | `codesign` with [resources/entitlements/darwin-node.entitlements](resources/entitlements/darwin-node.entitlements) (`com.apple.security.virtualization`, network client/server). An ad-hoc signature (`make sign`) is enough for NAT on the Mac that built the binary. Bridged mode needs `com.apple.vm.networking` ([release entitlements](resources/entitlements/darwin-node.release.entitlements)), which Apple must approve. |
 | Sidecars | A Docker daemon on the host (Docker Desktop, Colima or similar). Only needed if pods have sidecars. |
 | Cluster | Any Kubernetes cluster. darwin-node authenticates as `system:node:<nodename>` in group `system:nodes`. |
@@ -419,6 +430,7 @@ have no environment variable.
 | `--serial-console` | `DARWIN_NODE_SERIAL_CONSOLE` | `false` | Interactive serial port for `darwin-node console`. The per-VM `serial.log` is attached on every darwin/arm64 vz VM whether this flag is set or left off |
 | `--shutdown-grace-period` | `DARWIN_NODE_SHUTDOWN_GRACE` | `60s` | Total budget for draining pods on SIGTERM/SIGINT |
 | `--network-mode` | `DARWIN_NODE_NETWORK_MODE` | `nat` | `nat` or `bridged`. `disabled` passes validation and the VM still gets a NAT device unless the mode is `bridged` with an interface |
+| `--vm-network` | `DARWIN_NODE_VM_NETWORK` | `nat` | `nat` keeps `VZNATNetworkDeviceAttachment` on the in-process runtime. `userspace` runs the per-slot egress gateway inside the supervisor and requires `--vm-supervisor=on`. Registered by `registerVMNetworkFlags`; the default comes from `config.DefaultVMNetwork()`. An explicit flag wins. The checked-in launchd plists do not pass this flag. See [docs/egress-gateway.md](docs/egress-gateway.md) |
 | `--bridge-interface` | `DARWIN_NODE_BRIDGE_INTERFACE` (or `VZ_BRIDGE_INTERFACE` when the `DARWIN_NODE_` variable is empty) | empty | Host interface; required for bridged mode. Setting it while the mode is `nat` selects bridged |
 | `--allow-nat-workloads` | `DARWIN_NODE_ALLOW_NAT_WORKLOADS` | `false` | Don't apply the `nat-only` taint |
 | `--disable-taint` | – | `false` | Drop `virtual-kubelet.io/provider` and `darwin.node/macos`. `darwin.node/os=macos:NoSchedule` stays |
@@ -473,8 +485,9 @@ after the `state_change` notifications this process drained. It leaves
 Per-VM supervisor. Default `off` leaves today's in-process VMs in place.
 With the flag on, engine startup calls the adapter's `Recover` and
 reattaches a live supervisor. The control protocol, that reattach, and
-the gaps that remain (no host NAT bridge, no serial console on the
-supervised machine) are in
+the gaps that remain (with `--vm-network` left at `nat`, the file-handle
+NIC is not bridged to host NAT; the supervised machine has no serial
+console) are in
 [docs/vm-supervisor.md](docs/vm-supervisor.md) and
 [docs/vm-supervisor-recovery.md](docs/vm-supervisor-recovery.md). Launchd and
 Virtualization.framework behaviour, including `Connect` during `Start`,
@@ -554,7 +567,7 @@ push and pull request (`workflow_dispatch` runs it manually).
 | `test (linux)` | `ubuntu-latest` | `go vet`, `go test ./... -short -race` | Yes |
 | `kubelet auth envtest` | `ubuntu-latest` | `make test-kubelet-auth` | Yes |
 | `lint` | `ubuntu-latest` | golangci-lint **v2.12.2** with [.golangci.yml](.golangci.yml) | Yes |
-| `govulncheck` | `ubuntu-latest` | govulncheck v1.7.0. Reports, but **does not fail** on the known Go 1.25 stdlib/dependency findings (their fixes need Go 1.26) | No |
+| `govulncheck` | `ubuntu-latest` | govulncheck v1.7.0. Exit code 3 (findings reported) is printed and does not fail the job. The workflow message still describes that set as the Go 1.25 standard-library and dependency findings. The module requires Go 1.26.3 | No |
 | `e2e (self-hosted)` | `[self-hosted, macOS, ARM64, darwin-node-e2e]` | Full `go test` including clonefile. **Only on `workflow_dispatch`, and no runner is attached yet, so it is skipped.** | – |
 
 Hosted macOS runners run inside VMs and **cannot boot macOS guests** (Apple
@@ -584,6 +597,18 @@ like a kubelet. Full threat model: [SECURITY.md](SECURITY.md) and
   pulls any image admission allowed. With a policy file, `verify`
   rules require a keyed cosign signature over the resolved digest.
   See [docs/image-policy.md](docs/image-policy.md).
+- **v1 pods are egress-only.** There is no cluster-routable pod IP, and the
+  pod is not a Service backend. `--vm-network` defaults to `nat`.
+  `userspace` parses guest Ethernet only inside the slot supervisor
+  (gVisor). The node agent holds a dup of the NIC descriptor and must
+  not read it while that gateway runs. ICMP is not forwarded, and IPv4
+  fragments are dropped. The compiled network-policy snapshot is not
+  yet enforced. Chart list/watch on services, EndpointSlices, and
+  NetworkPolicies is granted only when `rbac.identity=serviceaccount`.
+  The default node identity does not get those rules. See
+  [docs/egress-gateway.md](docs/egress-gateway.md),
+  [docs/network-policy-snapshot.md](docs/network-policy-snapshot.md), and
+  [docs/security.md](docs/security.md).
 - **Guest = hostile root.** The guest agent is reachable **only over vsock**.
   The plaintext TCP fallback, which sent the pod token in the clear, was removed
   in #42. Control frames are capped at 64 KiB (stream and materialize frames at
@@ -671,7 +696,8 @@ matter most:
   and paravirtual.
 - **No PVC/CSI.** Cache volumes cover the main need (persistent DerivedData).
   In-place pod updates mean the pod is recreated.
-- **NAT is the default.** Bridged mode needs an Apple-approved entitlement.
+- **v1 pods are egress-only.** There is no cluster-routable pod IP, and the pod is not a Service backend. A Service selector or an ingress NetworkPolicy that matches a pod on this node records Warning `EgressOnlyNodeV1`. The pod is still admitted. `pkg/netpolicy` compiles a `NetPolicySnapshot` that the gateway does not yet enforce. `--vm-network=userspace` runs a per-slot gVisor gateway inside the supervisor (DHCP `100.64.0.2`, gateway and DNS `100.64.0.1`). ICMP is not forwarded and IPv4 fragments are dropped. `--vm-network=nat` (`VZNATNetworkDeviceAttachment`) stays the default. The node agent receives a dup of the NIC descriptor and must not read it while the gateway runs. The static launchd plists do not pass `--vm-network=userspace`. Chart RBAC for services, EndpointSlices, and NetworkPolicies is granted only when `rbac.identity=serviceaccount`. The default node identity does not get those list/watch rules. The userspace path and hardware-gate stage 3 have not run on a Mac Mini. See [docs/egress-gateway.md](docs/egress-gateway.md), [docs/network-policy-snapshot.md](docs/network-policy-snapshot.md), and [docs/hardware-gate.md](docs/hardware-gate.md).
+- **NAT is the default attachment.** Bridged mode needs an Apple-approved entitlement.
   Cluster-routable pod networking is designed but not built (see Roadmap).
 - **Sidecars need Docker on the host.** HTTP and TCP probes dial the
   container's bridge address. Docker Desktop and Colima often do not route
@@ -688,7 +714,7 @@ matter most:
   the listeners and every live splice. One side ending half-closes the
   other; both close after 5s. A dial to the guest gives up after 5s.
   The caps are 256 connections per pod and 512 per node. There is no flag.
-- **Per-VM supervisor is off by default.** With `--vm-supervisor=on`, a supervisor that is still alive is reattached as `Running` after an agent restart: the slot stays held, the disk and agent token stay, the guest is redialed, and no new VM is booted. Init is not applied again. The workload is sent once when an equal-major handshake says it has not started. A wire-major mismatch, a supervisor with no wire major, or a protocol-major rejection does not stop the VM: the slot stays held and the node is cordoned `SupervisorVersionSkew` / `WireMajorMismatch` until the last held supervisor exits. The node is made schedulable again only while `darwin-node.io/cordoned-by=supervisor-skew` is still set. An operator cordon is left in place, and an operator who clears `spec.unschedulable` during the hold is not cordoned again. The cordon is a JSON patch of the Node object. Chart 0.3.1 grants the ServiceAccount `patch` and `update` on `nodes` for that write. A `system:node` user is allowed it by the Kubernetes 1.32 and 1.35 Node authorizer; a `nodes/status`-only role is not, and a denied patch leaves a new cordon unset and an existing one in place. `--rotate-client-certificates` does not attach the node client (`SetSkewNodeClient` is not called), so that hold does not clear an operator cordon or a previous skew cordon. A dead supervisor on this boot keeps the node-restart settlement. A recorded host reboot settles `restartPolicy: Never` as `HostRebooted` without dialing the supervisor or waiting on the five-minute dead-man, and the slot is not acquired. `Always` and `OnFailure` keep the one-restart credit and boot again. A ledger with no boot identity stays on `NodeRestarted`. See [docs/host-reboot.md](docs/host-reboot.md). A supervisor that disappears while the pod is running is reason and message `supervisor lost`, and restart policy does not boot a replacement. A guest booted with the flag on has no host network until the file-handle NIC is bridged. The flag stays off until the Mac Mini fd, App Nap, and `kickstart -k` checks pass. Real launchd and Virtualization.framework behaviour, including `Connect` during `Start`, is hardware-pending. See [docs/vm-supervisor.md](docs/vm-supervisor.md), [docs/vm-supervisor-recovery.md](docs/vm-supervisor-recovery.md), [docs/vm-supervisor-versioning.md](docs/vm-supervisor-versioning.md), and [docs/vm-supervisor-hardening.md](docs/vm-supervisor-hardening.md).
+- **Per-VM supervisor is off by default.** With `--vm-supervisor=on`, a supervisor that is still alive is reattached as `Running` after an agent restart: the slot stays held, the disk and agent token stay, the guest is redialed, and no new VM is booted. Init is not applied again. The workload is sent once when an equal-major handshake says it has not started. A wire-major mismatch, a supervisor with no wire major, or a protocol-major rejection does not stop the VM: the slot stays held and the node is cordoned `SupervisorVersionSkew` / `WireMajorMismatch` until the last held supervisor exits. The node is made schedulable again only while `darwin-node.io/cordoned-by=supervisor-skew` is still set. An operator cordon is left in place, and an operator who clears `spec.unschedulable` during the hold is not cordoned again. The cordon is a JSON patch of the Node object. Chart 0.3.1 grants the ServiceAccount `patch` and `update` on `nodes` for that write. A `system:node` user is allowed it by the Kubernetes 1.32 and 1.35 Node authorizer; a `nodes/status`-only role is not, and a denied patch leaves a new cordon unset and an existing one in place. `--rotate-client-certificates` does not attach the node client (`SetSkewNodeClient` is not called), so that hold does not clear an operator cordon or a previous skew cordon. A dead supervisor on this boot keeps the node-restart settlement. A recorded host reboot settles `restartPolicy: Never` as `HostRebooted` without dialing the supervisor or waiting on the five-minute dead-man, and the slot is not acquired. `Always` and `OnFailure` keep the one-restart credit and boot again. A ledger with no boot identity stays on `NodeRestarted`. See [docs/host-reboot.md](docs/host-reboot.md). A supervisor that disappears while the pod is running is reason and message `supervisor lost`, and restart policy does not boot a replacement. With `--vm-network` left at `nat`, a guest booted with the flag on has no host network: the datagram NIC descriptor is handed to the agent and is not bridged. `--vm-network=userspace` runs the gateway inside the supervisor. The agent still receives that dup and must not read it. The checked-in launchd plists do not pass the flag. See [docs/egress-gateway.md](docs/egress-gateway.md). The flag stays off until the Mac Mini fd, App Nap, and `kickstart -k` checks pass. Real launchd and Virtualization.framework behaviour, including `Connect` during `Start`, is hardware-pending. See [docs/vm-supervisor.md](docs/vm-supervisor.md), [docs/vm-supervisor-recovery.md](docs/vm-supervisor-recovery.md), [docs/vm-supervisor-versioning.md](docs/vm-supervisor-versioning.md), and [docs/vm-supervisor-hardening.md](docs/vm-supervisor-hardening.md).
 - **Cold boots do not share a machine identifier.** Image `machineIdData` is a template. Each cold boot mints a `MacMachineIdentifier` and a private `aux.img`. A missing, empty, or symlink golden aux fails the boot. There is no flag. Virtualization.framework has no vmgenid. See [docs/vm-identity.md](docs/vm-identity.md).
 - **Guest Adopt and a per-job keychain are required.** An image whose guest agent predates `Adopt` or `EphemeralKeychain` fails every pod until it is rebuilt, unless `DARWIN_NODE_ALLOW_LEGACY_GUEST=1`. That variable skips only a missing method. The engine remembers 1024 accepted samples and then drops the oldest. Each pod gets a fresh user keychain with a guest-drawn password; golden login keychains are hidden and the System keychain is left in place. A dropped-session redial does not install another keychain. A VM restart does. The Mac Mini checklists are still open, including the real `security` output. See [docs/guest-adopt.md](docs/guest-adopt.md) and [docs/guest-keychain.md](docs/guest-keychain.md).
 - **Node certificate rotation is off by default.** `--rotate-client-certificates` makes the process `system:node:<nodename>` in `system:nodes`. The ServiceAccount kubeconfig remains the default. darwin-node does not approve CSRs, and join waits until the client certificate is signed. That client is not attached to a supervisor-skew hold (`SetSkewNodeClient` is not called). See [docs/node-certificates.md](docs/node-certificates.md).
@@ -703,7 +729,20 @@ staged Mac Mini gate, `scripts/hw-gate.sh`
 ([docs/hardware-gate.md](docs/hardware-gate.md)). It is pull-based. There
 is no GitHub self-hosted runner for it. Exit 0 is a pass of the requested
 stages, exit 1 is the first failed stage, and exit 2 stops at a
-hardware-pending stage. Stage 0 checks codesign entitlements on
+hardware-pending stage. `./scripts/hw-gate.sh --stage 3` runs
+`TestHW_MultiTenantNetworkIsolation` first. A failure there is exit 1.
+The test skips unless the host is Apple silicon,
+`DARWIN_NODE_USERSPACE_GATEWAY` is `1` or `true`, and
+`DARWIN_NODE_HW_GATE_NET_RESULT` points at the assembled JSON.
+`DARWIN_NODE_HW_GATE_EXECUTE=1` without that result refuses to pass.
+With the gateway variable unset the test skips even when execute is
+set, so a NAT or `bridge100` run is not scored as isolation. The older
+stage 3 skeletons still skip, so `--stage 3` exits 2 until they are
+real. Nothing in this stage has run on a Mac Mini. The scorecard
+(ARP spoof, dials to loopback and the host on `:10250`, `:22`, and
+`:5900`, IMDS, the other slot, 256-MAC DHCP exhaustion, DNS rebinding,
+public HTTPS, and more than 300 sequential boots) is described in
+[docs/hardware-gate.md](docs/hardware-gate.md). Stage 0 checks codesign entitlements on
 `bin/darwin-node` and `bin/darwin-vm-supervisor`
 (`DARWIN_NODE_SUPERVISOR_BIN`). A green CI job is not a hardware pass.
 The shipped SimVZ latency file
@@ -716,7 +755,7 @@ doc and in the PR that records them. The per-VM supervisor's LaunchAgents,
 `launchctl kickstart`, and Virtualization.framework paths (file-handle NIC,
 vsock `Connect`, pause/save) are a separate hardware-pending list. CI checks
 the slot plist text. It does not boot launchd or a VM. Also still open on
-a Mac Mini: the supervisor fd-flatness, App Nap, and `kickstart -k` checks
+a Mac Mini: stage 3 multi-tenant network isolation, the supervisor fd-flatness, App Nap, and `kickstart -k` checks
 in [docs/vm-supervisor-hardening.md](docs/vm-supervisor-hardening.md), the
 two-guest `IOPlatformUUID` checks in
 [docs/vm-identity.md](docs/vm-identity.md), and the Adopt checklist in
@@ -739,9 +778,11 @@ to beta.
    splices half-close, and pod delete or failure closes the listeners
    and the live connections. `darwin.node/vm-slot` scheduling,
    warm-pool image and size matching, and liveness backoff are in place.
-3. **Pod networking:** an in-process L2→L3 router that gives VMs
-   cluster-routable IPs, compatible with the cluster CNI. The design is chosen;
-   it needs CNI confirmation.
+3. **Cluster-routable pod IPs.** v1 is egress-only.
+   `--vm-network=userspace` is the per-slot gVisor gateway, and NAT stays
+   the default until the Mac Mini checks pass. A cluster-routable
+   address, compatible with the cluster CNI, is still the open design.
+   See [docs/egress-gateway.md](docs/egress-gateway.md).
 4. **Images and supply chain:** compressed (zstd) OCI layers and a
    separate read-only toolchain disk. Keyed, offline cosign verification
    is in and opt-in (`--image-policy`); keyless signing, Fulcio, and
@@ -765,7 +806,8 @@ cmd/darwin-soak      adopt/delete soak harness
 pkg/provider         Virtual Kubelet adapter
 pkg/engine           pod lifecycle, warm pool, caches, probes, console bridge
 pkg/runtime          vz (darwin/arm64), fake, simvz (Linux stand-in), supervised adapter
-pkg/supervisor       per-VM control socket and boot lease
+pkg/supervisor       per-VM control socket, boot lease, and pkg/supervisor/netgw (userspace egress gateway)
+pkg/netpolicy        NetPolicySnapshot compile. The gateway does not yet enforce it
 pkg/guest            agent protocol, transports, PTY exec
 pkg/image            OCI pull, overlays, deltas, provenance
 pkg/capacity         2-VM slot table
@@ -789,7 +831,9 @@ Which file a new concern belongs in is [docs/code-layout.md](docs/code-layout.md
 | [docs/vm-supervisor-hardening.md](docs/vm-supervisor-hardening.md) | Fd, death watch, stop budgets, and the Mac Mini checks that keep `--vm-supervisor` default off |
 | [docs/vm-supervisor-recovery.md](docs/vm-supervisor-recovery.md) | Engine re-adopt of a live supervisor when `--vm-supervisor` is on |
 | [docs/host-reboot.md](docs/host-reboot.md) | Host reboot versus a same-boot restart (`HostRebooted`, transient launchd jobs) |
-| [docs/hardware-gate.md](docs/hardware-gate.md) | Pull-based Mac Mini gate (`scripts/hw-gate.sh`) |
+| [docs/hardware-gate.md](docs/hardware-gate.md) | Pull-based Mac Mini gate (`scripts/hw-gate.sh`), including stage 3 network isolation |
+| [docs/egress-gateway.md](docs/egress-gateway.md) | Per-slot userspace egress gateway (`--vm-network=userspace`). NAT stays the default |
+| [docs/network-policy-snapshot.md](docs/network-policy-snapshot.md) | Egress-only contract, `NetPolicySnapshot`, and the serviceaccount RBAC |
 | [docs/vzcontract.md](docs/vzcontract.md) | VZ contract, phase deadlines, and the `hw/` trace schema |
 | [docs/vm-supervisor-versioning.md](docs/vm-supervisor-versioning.md) | Wire-major handshake. A mismatch holds the VM and cordons the node |
 | [docs/vm-identity.md](docs/vm-identity.md) | Per-pod Mac machine identifier and private NVRAM on cold boot |
@@ -862,7 +906,9 @@ publishing that work.
 
 [Apache License 2.0](LICENSE). See also [NOTICE](NOTICE) and
 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES). Any binary release (`make dist`)
-must ship all three.
+must ship all three. The userspace egress gateway imports gVisor
+(`gvisor.dev/gvisor`, Apache-2.0). `make licenses` records that module
+in `THIRD_PARTY_NOTICES`.
 
 This software is provided "AS IS", WITHOUT WARRANTIES OR CONDITIONS OF ANY
 KIND (sections 7 and 8 of the license). You alone decide whether to use it,

@@ -45,6 +45,7 @@ a new file.
 | `Config`, defaults, listen address, graphics | `config.go` |
 | Environment parsing (`MergeEnv`, `ApplyEnv`) | `env.go` |
 | `Validate` | `validate.go` |
+| `--vm-network` / `DARWIN_NODE_VM_NETWORK` | `vmnetwork.go` |
 
 TLS and the kubelet client CA already have their own files (`tls.go`,
 `clientca.go`).
@@ -58,7 +59,40 @@ TLS and the kubelet client CA already have their own files (`tls.go`,
 | Process wiring and the virtual-kubelet run | `run.go` |
 | `console` command | `console_cmd.go` |
 | `debug-dump` command | `debug_cmd.go` |
+| `--vm-network` | `vmnetwork.go` |
 
 Flags are registered in `buildCommand` in `main.go`. Add a new flag area as
 a function in a new file and call it from `buildCommand`. Kubelet auth and
-shutdown already have their own files.
+shutdown already have their own files. `--vm-network` is registered from
+`vmnetwork.go`.
+
+## pkg/supervisor
+
+The slot control socket, lease, and adopt path stay in the existing
+files under `pkg/supervisor`. The per-slot userspace egress gateway is
+`pkg/supervisor/netgw` (gVisor netstack, DHCP, ARP, DNS, and the dial
+policy). It runs only when `--vm-network=userspace`. The node agent
+receives a dup of the NIC descriptor and must not read it while the
+gateway runs. NAT stays the default. See
+[egress-gateway.md](egress-gateway.md).
+
+## pkg/netpolicy
+
+`Compile` builds one versioned `NetPolicySnapshot` for one pod.
+When `Run` is called, `Compiler` watches informers and emits a snapshot
+when the sha256 changes. The process does not start the compiler.
+`Forward` is the publish function. The process does not call it, and
+the gateway does not yet enforce the snapshot. The Warning
+`EgressOnlyNodeV1` is recorded from `pkg/provider/egress_only.go`.
+The pod is still admitted. Chart get/list/watch on services,
+endpointslices, and network policies is granted only when
+`rbac.identity=serviceaccount`. See
+[network-policy-snapshot.md](network-policy-snapshot.md).
+
+## Hardware-gate network scorecard
+
+Stage 3 `TestHW_MultiTenantNetworkIsolation` lives in `test/hwgate`.
+It scores JSON. It does not boot a VM. The skip rules and the
+`./scripts/hw-gate.sh --stage 3` exit codes are in
+[hardware-gate.md](hardware-gate.md). Nothing in that stage has run on
+a Mac Mini.

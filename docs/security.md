@@ -70,6 +70,84 @@
   On darwin, `clonefile` `ENOTSUP` returns an error that says a full
   copy was refused. See [pod-disk-clone.md](pod-disk-clone.md).
 
+## Guest egress
+
+v1 pods are egress-only. A pod on this node has no cluster-routable
+address and is not a Service backend. When a Service selector matches
+one, or a NetworkPolicy with a non-empty ingress rule selects one, the
+agent records a Warning. Reason `EgressOnlyNodeV1`. Message
+`darwin-node v1 pods are egress-only and cannot serve as Service ingress backends`.
+The related object is that Service or NetworkPolicy. The pod is still
+admitted. The same pair is not warned again until the match disappears
+and returns. A policy that only isolates ingress, with
+`policyTypes: [Ingress]` and an empty `ingress` list, does not warn.
+
+`pkg/netpolicy` compiles a versioned `NetPolicySnapshot` for one pod
+(cluster DNS records, ready EndpointSlice backends, and egress allows
+from NetworkPolicy). The gateway does not yet enforce that snapshot.
+The dial gate that runs today is the built-in policy in
+`pkg/supervisor/netgw`. Detail:
+[network-policy-snapshot.md](network-policy-snapshot.md).
+
+`--vm-network` defaults to `nat`, which keeps
+`VZNATNetworkDeviceAttachment` on the in-process runtime.
+`--vm-network=userspace` or `DARWIN_NODE_VM_NETWORK=userspace` terminates
+each slot's `SOCK_DGRAM` socketpair inside that slot's
+`darwin-node --role=supervisor`. The stack is gVisor
+(`gvisor.dev/gvisor`, Apache-2.0, recorded by `make licenses` in
+`THIRD_PARTY_NOTICES`). Userspace requires `--vm-supervisor=on` on the
+agent. The supervisor process accepts the flag on its own. The agent
+appends `--vm-network=userspace` when it spawns that supervisor, because
+launchd does not inherit the agent environment. The static plists in
+`deploy/launchd` do not pass the flag. `io.darwin-node.node.plist` sets
+`--listen-address` and does not set `--vm-network`. The historical slot
+plists set `--role=supervisor` and do not set it either.
+
+The guest lease is `100.64.0.2`. Gateway and DNS are `100.64.0.1`.
+ICMP is not forwarded. IPv4 fragments are dropped. Frames that are not
+IPv4 or ARP are dropped. Hard denies, which an allow CIDR does not
+lift, are `127.0.0.0/8`, `0.0.0.0/8`, `::1`, `::`, every address
+currently assigned to a host interface on every port (this covers
+`:10250`, `:22`, and `:5900` when they are bound on a host address),
+and `100.64.0.1` except UDP/67, UDP/53, and TCP/53. These ranges are
+denied unless an allow CIDR contains the address: `10.0.0.0/8`,
+`172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `169.254.0.0/16`
+(including the instance metadata address `169.254.169.254`),
+`fe80::/10`, and multicast. Each slot defaults to 4096 conntrack
+entries. The cap is taken before the TCP handshake finishes. UDP idle
+is 60s. A TCP handshake that does not finish in 30s is reset.
+
+The node agent still receives a dup of the NIC descriptor on the
+existing attach message. It must not read that descriptor while the
+gateway is running. A read would take datagrams away from the gateway.
+The agent holds kubelet credentials, so guest Ethernet is parsed only
+in the supervisor. With `--vm-supervisor=on` and `--vm-network` left at
+`nat`, the supervisor attaches the file-handle NIC and does not start
+the gateway, so that guest has no host network.
+
+Linux tests drive a fake guest over a socketpair. They do not attach
+`VZFileHandleNetworkDeviceAttachment`. The Mac Mini checks in
+[egress-gateway.md](egress-gateway.md) have not been run. Leave the
+default at NAT until they pass. Building this tree requires Go 1.26.3
+(`go 1.26.3` in `go.mod`).
+
+Hardware-gate stage 3 scores `TestHW_MultiTenantNetworkIsolation` from
+JSON produced outside the test: ARP spoof of the neighbour and the
+gateway, dials to `127.0.0.1:10250`, `<HostIP>:10250`, `<HostIP>:22`,
+`<HostIP>:5900`, `169.254.169.254:80`, and the other slot, a 256-MAC
+DHCP loop that must receive no lease, DNS rebinding into `127.0.0.0/8`
+and `10.0.0.0/8`, public HTTPS in both slots, and more than 300
+sequential boots that each received an address. The test skips unless
+the host is `darwin/arm64`, `DARWIN_NODE_USERSPACE_GATEWAY` is `1` or
+`true`, and `DARWIN_NODE_HW_GATE_NET_RESULT` names the JSON.
+`DARWIN_NODE_HW_GATE_EXECUTE=1` without a result refuses to pass. With
+the gateway variable unset the test skips even when execute is set, so
+a NAT or `bridge100` run is not scored as isolation.
+`./scripts/hw-gate.sh --stage 3` exits 1 when the isolation test fails.
+A skip does not end the script by itself. The older stage 3 skeletons
+still skip, so the script exits 2. Nothing in this stage has run on a
+Mac Mini. See [hardware-gate.md](hardware-gate.md).
+
 ## API-server auth test
 
 `make test-kubelet-auth` (Linux, `//go:build integration`) downloads
@@ -179,6 +257,20 @@ clears it.
 write. The agent calls patch, not update. The rule is cluster-wide.
 NodeRestriction does not apply to a ServiceAccount, so this identity
 can change any node's spec. Prefer `rbac.identity=node`.
+
+The same serviceaccount ClusterRole grants `get`, `list`, and `watch`
+on `services`, on `endpointslices` (`discovery.k8s.io`), and on
+`networkpolicies` (`networking.k8s.io`). It also grants `get`, `list`,
+and `watch` on `namespaces`, and adds `list` and `watch` on `nodes`
+beside the verbs above. Those reads feed the egress-only warning and
+`NetPolicySnapshot` (`namespaceSelector` labels, and Node `InternalIP`
+for NodePort backends). `rbac.identity=node` is the chart default and
+renders no Role and no ClusterRole, so it does not receive those
+list/watch rules. The Node authorizer may already allow Services. It
+does not grant EndpointSlices, NetworkPolicies, or namespace label
+reads, and this chart does not add a binding for the node identity.
+A node-identity install that compiles snapshots needs that binding
+separately. See [network-policy-snapshot.md](network-policy-snapshot.md).
 
 `cmd/darwin-node` calls `engine.New`, and the `Recover` inside it,
 before `clusterClient`. With `--rotate-client-certificates` the node
@@ -568,9 +660,14 @@ boundary for the slot. The full model is
   is handed to the agent.
 - A process running as the same uid can call `StopVM`. That is the same
   privilege the in-process runtime has.
-- The datagram descriptor from `AttachChannels` is handed to the agent
-  and is not bridged to host NAT. A guest booted with the flag on has
-  no host network until that bridge exists.
+- The datagram descriptor from `AttachChannels` is handed to the agent.
+  The agent must not read it while a userspace gateway is running.
+  With `--vm-network` left at `nat`, the descriptor is not bridged to
+  host NAT, so a guest booted with the supervisor on has no host
+  network. `--vm-network=userspace` runs the gateway inside the
+  supervisor. The checked-in launchd plists do not pass that flag.
+  See [Guest egress](#guest-egress) and
+  [egress-gateway.md](egress-gateway.md).
 - The adapter calls `supervisor.Adopt` on first attach and on `Recover`
   (a fresh Connect, then the death watch). The slot is released once
   on `supervisor lost`. With `--vm-supervisor` on, engine startup calls

@@ -18,7 +18,6 @@ Inventory
 Module                                                                       Version                                License
 ---------------------------------------------------------------------------  -------------------------------------  -------
 cel.dev/expr                                                                 v0.25.2                                Apache-2.0
-github.com/Code-Hex/go-infinity-channel                                      v1.0.0                                 MIT
 github.com/Code-Hex/vz/v3                                                    v3.7.1                                 MIT
 github.com/NYTimes/gziphandler                                               v1.1.1                                 Apache-2.0
 github.com/antlr4-go/antlr/v4                                                v4.13.0                                BSD-2-Clause
@@ -27,7 +26,8 @@ github.com/blang/semver/v4                                                   v4.
 github.com/cenkalti/backoff/v5                                               v5.0.3                                 MIT
 github.com/cespare/xxhash/v2                                                 v2.3.0                                 MIT
 github.com/coreos/go-semver                                                  v0.3.1                                 Apache-2.0
-github.com/coreos/go-systemd/v22                                             v22.5.0                                Apache-2.0
+github.com/coreos/go-systemd/v22                                             v22.6.0                                Apache-2.0
+github.com/creack/pty                                                        v1.1.24                                MIT
 github.com/davecgh/go-spew                                                   v1.1.2-0.20180830191138-d8f796af33cc   ISC
 github.com/distribution/reference                                            v0.6.0                                 Apache-2.0
 github.com/docker/docker                                                     v26.1.5+incompatible                   Apache-2.0
@@ -86,8 +86,8 @@ go.etcd.io/etcd/client/pkg/v3                                                v3.
 go.etcd.io/etcd/client/v3                                                    v3.6.5                                 Apache-2.0
 go.opencensus.io                                                             v0.24.0                                Apache-2.0
 go.opentelemetry.io/auto/sdk                                                 v1.2.1                                 Apache-2.0
-go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc  v0.60.0                                Apache-2.0
-go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp                v0.61.0                                Apache-2.0
+go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc  v0.67.0                                Apache-2.0
+go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp                v0.67.0                                Apache-2.0
 go.opentelemetry.io/otel                                                     v1.45.0                                Apache-2.0
 go.opentelemetry.io/otel/exporters/otlp/otlptrace                            v1.45.0                                Apache-2.0
 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc              v1.38.0                                Apache-2.0
@@ -95,20 +95,20 @@ go.opentelemetry.io/otel/metric                                              v1.
 go.opentelemetry.io/otel/sdk                                                 v1.45.0                                Apache-2.0
 go.opentelemetry.io/otel/trace                                               v1.45.0                                Apache-2.0
 go.opentelemetry.io/proto/otlp                                               v1.11.0                                Apache-2.0
+go.uber.org/goleak                                                           v1.3.0                                 MIT
 go.uber.org/multierr                                                         v1.11.0                                MIT
 go.uber.org/zap                                                              v1.27.0                                MIT
 go.yaml.in/yaml/v2                                                           v2.4.3                                 Apache-2.0 AND MIT
 go.yaml.in/yaml/v3                                                           v3.0.4                                 Apache-2.0
 golang.org/x/crypto                                                          v0.54.0                                BSD-3-Clause
-golang.org/x/exp                                                             v0.0.0-20240719175910-8a7402abbf56     BSD-3-Clause
-golang.org/x/mod                                                             v0.37.0                                BSD-3-Clause
+golang.org/x/exp                                                             v0.0.0-20250711185948-6ae5c78190dc     BSD-3-Clause
 golang.org/x/net                                                             v0.57.0                                BSD-3-Clause
 golang.org/x/oauth2                                                          v0.36.0                                BSD-3-Clause
 golang.org/x/sync                                                            v0.22.0                                BSD-3-Clause
 golang.org/x/sys                                                             v0.47.0                                BSD-3-Clause
 golang.org/x/term                                                            v0.45.0                                BSD-3-Clause
 golang.org/x/text                                                            v0.40.0                                BSD-3-Clause
-golang.org/x/time                                                            v0.14.0                                BSD-3-Clause
+golang.org/x/time                                                            v0.15.0                                BSD-3-Clause
 google.golang.org/genproto/googleapis/api                                    v0.0.0-20260803160001-6ac0973c030d     Apache-2.0
 google.golang.org/genproto/googleapis/rpc                                    v0.0.0-20260803160001-6ac0973c030d     Apache-2.0
 google.golang.org/grpc                                                       v1.83.0                                Apache-2.0
@@ -117,6 +117,7 @@ gopkg.in/evanphx/json-patch.v4                                               v4.
 gopkg.in/inf.v0                                                              v0.9.1                                 BSD-3-Clause
 gopkg.in/natefinch/lumberjack.v2                                             v2.2.1                                 MIT
 gopkg.in/yaml.v3                                                             v3.0.1                                 Apache-2.0
+gvisor.dev/gvisor                                                            v0.0.0-20261008000517-3b87f090dbda     Apache-2.0
 k8s.io/api                                                                   v0.35.6                                Apache-2.0
 k8s.io/apimachinery                                                          v0.35.6                                Apache-2.0
 k8s.io/apiserver                                                             v0.35.6                                Apache-2.0
@@ -143,7 +144,7 @@ repository. Modules whose LICENSE is that text:
   - cel.dev/expr v0.25.2 (LICENSE)
   - github.com/NYTimes/gziphandler v1.1.1 (LICENSE)
   - github.com/coreos/go-semver v0.3.1 (LICENSE)
-  - github.com/coreos/go-systemd/v22 v22.5.0 (LICENSE)
+  - github.com/coreos/go-systemd/v22 v22.6.0 (LICENSE)
   - github.com/distribution/reference v0.6.0 (LICENSE)
   - github.com/ebitengine/purego v0.8.4 (LICENSE)
   - github.com/go-logr/logr v1.4.4 (LICENSE)
@@ -172,8 +173,8 @@ repository. Modules whose LICENSE is that text:
   - go.etcd.io/etcd/client/v3 v3.6.5 (LICENSE)
   - go.opencensus.io v0.24.0 (LICENSE)
   - go.opentelemetry.io/auto/sdk v1.2.1 (LICENSE)
-  - go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.60.0 (LICENSE)
-  - go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.61.0 (LICENSE)
+  - go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.67.0 (LICENSE)
+  - go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.67.0 (LICENSE)
   - go.opentelemetry.io/otel v1.45.0 (LICENSE)
   - go.opentelemetry.io/otel/exporters/otlp/otlptrace v1.45.0 (LICENSE)
   - go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.38.0 (LICENSE)
@@ -187,6 +188,7 @@ repository. Modules whose LICENSE is that text:
   - google.golang.org/genproto/googleapis/rpc v0.0.0-20260803160001-6ac0973c030d (LICENSE)
   - google.golang.org/grpc v1.83.0 (LICENSE)
   - gopkg.in/yaml.v3 v3.0.1 (LICENSE)
+  - gvisor.dev/gvisor v0.0.0-20261008000517-3b87f090dbda (LICENSE)
   - k8s.io/api v0.35.6 (LICENSE)
   - k8s.io/apimachinery v0.35.6 (LICENSE)
   - k8s.io/apiserver v0.35.6 (LICENSE)
@@ -219,7 +221,7 @@ This product includes software developed at CoreOS, Inc.
 (http://www.coreos.com/).
 ```
 
-### github.com/coreos/go-systemd/v22 v22.5.0
+### github.com/coreos/go-systemd/v22 v22.6.0
 
 ```
 CoreOS Project
@@ -1844,15 +1846,14 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Used by:
   - golang.org/x/crypto v0.54.0 (LICENSE)
-  - golang.org/x/exp v0.0.0-20240719175910-8a7402abbf56 (LICENSE)
-  - golang.org/x/mod v0.37.0 (LICENSE)
+  - golang.org/x/exp v0.0.0-20250711185948-6ae5c78190dc (LICENSE)
   - golang.org/x/net v0.57.0 (LICENSE)
   - golang.org/x/oauth2 v0.36.0 (LICENSE)
   - golang.org/x/sync v0.22.0 (LICENSE)
   - golang.org/x/sys v0.47.0 (LICENSE)
   - golang.org/x/term v0.45.0 (LICENSE)
   - golang.org/x/text v0.40.0 (LICENSE)
-  - golang.org/x/time v0.14.0 (LICENSE)
+  - golang.org/x/time v0.15.0 (LICENSE)
 
 ```
 Copyright 2009 The Go Authors.
@@ -2014,35 +2015,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ### MIT (26)
 
 Used by:
-  - github.com/Code-Hex/go-infinity-channel v1.0.0 (LICENSE)
-
-```
-MIT License
-
-Copyright (c) 2023 codehex
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-### MIT (27)
-
-Used by:
   - github.com/Code-Hex/vz/v3 v3.7.1 (LICENSE)
 
 ```
@@ -2069,7 +2041,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### MIT (28)
+### MIT (27)
 
 Used by:
   - github.com/beorn7/perks v1.0.1 (LICENSE)
@@ -2097,7 +2069,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### MIT (29)
+### MIT (28)
 
 Used by:
   - github.com/blang/semver/v4 v4.0.0 (LICENSE)
@@ -2126,7 +2098,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### MIT (30)
+### MIT (29)
 
 Used by:
   - github.com/cenkalti/backoff/v5 v5.0.3 (LICENSE)
@@ -2154,7 +2126,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### MIT (31)
+### MIT (30)
 
 Used by:
   - github.com/cespare/xxhash/v2 v2.3.0 (LICENSE.txt)
@@ -2182,6 +2154,37 @@ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
 LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+### MIT (31)
+
+Used by:
+  - github.com/creack/pty v1.1.24 (LICENSE)
+
+```
+Copyright (c) 2011 Keith Rarick
+
+Permission is hereby granted, free of charge, to any person
+obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute,
+sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall
+be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS
+OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
 ### MIT (32)
@@ -2404,6 +2407,35 @@ SOFTWARE.
 ### MIT (40)
 
 Used by:
+  - go.uber.org/goleak v1.3.0 (LICENSE)
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2018 Uber Technologies, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+### MIT (41)
+
+Used by:
   - go.uber.org/multierr v1.11.0 (LICENSE.txt)
 
 ```
@@ -2428,7 +2460,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### MIT (41)
+### MIT (42)
 
 Used by:
   - go.uber.org/zap v1.27.0 (LICENSE)
@@ -2455,7 +2487,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### MIT (42)
+### MIT (43)
 
 Used by:
   - go.yaml.in/yaml/v2 v2.4.3 (LICENSE.libyaml)
@@ -2494,7 +2526,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### MIT (43)
+### MIT (44)
 
 Used by:
   - gopkg.in/natefinch/lumberjack.v2 v2.2.1 (LICENSE)
