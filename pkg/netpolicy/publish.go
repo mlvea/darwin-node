@@ -5,8 +5,9 @@ import (
 	"errors"
 )
 
-// Publisher is the seam a later batch will implement over ctrl.sock.
-// Nothing in this process calls it.
+// Publisher receives snapshots from Forward. The supervised runtime
+// implements it by pushing each snapshot over ctrl.sock. Per-pod
+// failures return nil so one pod does not stop the stream.
 type Publisher interface {
 	Publish(ctx context.Context, snap Snapshot) error
 }

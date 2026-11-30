@@ -71,6 +71,25 @@ func (t *ClusterTable) Set(name string, ip net.IP) {
 	t.rec[key] = canon(ip)
 }
 
+// Replace swaps the whole table. Names absent from rec are removed, so a
+// snapshot cannot leave a previous pod's cluster names in place.
+func (t *ClusterTable) Replace(rec map[string]net.IP) {
+	if t == nil {
+		return
+	}
+	next := make(map[string]net.IP, len(rec))
+	for name, ip := range rec {
+		c := canon(ip)
+		if c == nil || name == "" {
+			continue
+		}
+		next[normalizeName(name)] = c
+	}
+	t.mu.Lock()
+	t.rec = next
+	t.mu.Unlock()
+}
+
 // Lookup returns a table hit.
 func (t *ClusterTable) Lookup(name string) (net.IP, bool) {
 	if t == nil {
@@ -89,6 +108,9 @@ type dnsServer struct {
 	policy   *Policy
 	cluster  *ClusterTable
 	resolver Resolver
+	// adm is the gateway admission lock. clusterAnswer holds it so one
+	// reply observes the policy and the cluster table from one snapshot.
+	adm *sync.Mutex
 }
 
 func (d dnsServer) reply(query []byte) []byte {
@@ -117,6 +139,10 @@ func (d dnsServer) reply(query []byte) []byte {
 }
 
 func (d dnsServer) clusterAnswer(id uint16, query []byte, qend int, qtype uint16, name string) []byte {
+	if d.adm != nil {
+		d.adm.Lock()
+		defer d.adm.Unlock()
+	}
 	ip, ok := d.cluster.Lookup(name)
 	if !ok {
 		return dnsAnswer(id, query, qend, 3, qtype, nil)

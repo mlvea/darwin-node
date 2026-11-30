@@ -44,6 +44,11 @@ type machine struct {
 func (m *machine) ID() types.MachineID { return m.id }
 
 func (m *machine) Start(ctx context.Context) error {
+	if m != nil && m.rt != nil && m.rt.UserspaceNetwork {
+		if m.client == nil || !m.client.Handshake().Allows(supervisor.CapNetPolicy) {
+			return fmt.Errorf("%w", supervisor.ErrNetPolicyUnsupported)
+		}
+	}
 	boot, err := supervisor.NewBootID()
 	if err != nil {
 		return err
@@ -126,6 +131,9 @@ func (m *machine) Stop(ctx context.Context, grace time.Duration) error {
 	ident := supervisor.ProcessIdentity{PID: m.supPID, Start: m.procStart, BootID: m.hostBoot}
 	m.netFD = nil
 	m.mu.Unlock()
+	if m.rt != nil {
+		m.rt.untrackNetPolicy(m)
+	}
 	if cancel != nil {
 		cancel()
 	}
@@ -171,6 +179,9 @@ func (m *machine) dropConn() {
 	client := m.client
 	sess := m.sess
 	m.mu.Unlock()
+	if m.rt != nil {
+		m.rt.untrackNetPolicy(m)
+	}
 	if cancel != nil {
 		cancel()
 	}

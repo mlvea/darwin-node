@@ -35,6 +35,9 @@ func (s *Server) dispatch(ctx context.Context, req message) (message, []*osFile,
 	case opNoteWorkload:
 		msg, err := s.handleNoteWorkload(req)
 		return msg, nil, false, err
+	case opPushNetPolicy:
+		msg, err := s.handleNetPolicy(ctx, req)
+		return msg, nil, false, err
 	default:
 		return errMsg("", "unknown supervisor op "+req.Op), nil, false, nil
 	}
@@ -177,6 +180,7 @@ func (s *Server) handleAttach(ctx context.Context) (message, []*os.File, error) 
 }
 
 func (s *Server) stopVM(ctx context.Context, grace time.Duration) (bool, error) {
+	s.npMu.Lock()
 	s.mu.Lock()
 	m := s.vm
 	s.vm = nil
@@ -187,7 +191,9 @@ func (s *Server) stopVM(ctx context.Context, grace time.Duration) (bool, error) 
 	s.ns = ""
 	s.podName = ""
 	s.podUID = ""
+	s.clearNetPolicyLocked()
 	s.mu.Unlock()
+	s.npMu.Unlock()
 	if m == nil {
 		return false, nil
 	}

@@ -86,8 +86,15 @@ type Server struct {
 
 	// capSet selects capList instead of the default capability
 	// advertisement. Both are guarded by mu, as are the workload fields.
-	capSet          bool
-	capList         []string
+	capSet  bool
+	capList []string
+	// npMu is taken before mu. It serializes snapshot apply against
+	// stopVM's generation reset.
+	npMu            sync.Mutex
+	npGen           int64
+	npHash          string
+	npAccepts       int
+	npApplies       int
 	workloadStarted bool
 	workloadExited  bool
 	workloadCode    *int32

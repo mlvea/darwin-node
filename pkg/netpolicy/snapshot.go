@@ -228,6 +228,16 @@ type hashBody struct {
 	DeniedCIDRs []string      `json:"denied_cidrs"`
 }
 
+// SumHash sets Hash to the sha256 of the canonical body. Generation is
+// not part of the hash. Call it after filling the snapshot and before
+// ValidateWire or a ctrl.sock push.
+func (s *Snapshot) SumHash() {
+	if s == nil {
+		return
+	}
+	s.setHash()
+}
+
 func (s *Snapshot) setHash() {
 	if s == nil {
 		return

@@ -61,11 +61,29 @@ func (r *Runtime) considerSkew(ctx context.Context, slot int, lease supervisor.L
 		r.holdSkew(slot, lease, c, hs)
 		return true, nil
 	}
+	if r.UserspaceNetwork && !hs.Allows(supervisor.CapNetPolicy) {
+		r.holdNetPolicy(slot, lease, c)
+		return true, nil
+	}
 	_ = c.Close()
 	return false, nil
 }
 
 func (r *Runtime) holdSkew(slot int, lease supervisor.Lease, client *supervisor.Client, hs supervisor.Handshake) {
+	reason := fmt.Sprintf("%s; slot %d", supervisor.HoldReason(supervisor.WireMajor, hs), slot)
+	r.holdSupervisor(slot, lease, client, reason, func(got supervisor.Handshake) bool {
+		return supervisor.Decide(supervisor.WireMajor, got) == supervisor.ActionHold
+	})
+}
+
+func (r *Runtime) holdNetPolicy(slot int, lease supervisor.Lease, client *supervisor.Client) {
+	reason := fmt.Sprintf("supervisor does not advertise netpolicy; userspace gateway left running with the default policy; slot %d", slot)
+	// stillHold stays true for the life of the process. A redial that
+	// gains the capability must not free the slot while the VM is up.
+	r.holdSupervisor(slot, lease, client, reason, func(supervisor.Handshake) bool { return true })
+}
+
+func (r *Runtime) holdSupervisor(slot int, lease supervisor.Lease, client *supervisor.Client, reason string, stillHold func(supervisor.Handshake) bool) {
 	uid := lease.PodUID
 	if uid == "" {
 		uid = fmt.Sprintf("supervisor-slot-%d", slot)
@@ -86,11 +104,10 @@ func (r *Runtime) holdSkew(slot int, lease supervisor.Lease, client *supervisor.
 	skew := r.skew
 	r.mu.Unlock()
 	r.mark(slot)
-	reason := fmt.Sprintf("%s; slot %d", supervisor.HoldReason(supervisor.WireMajor, hs), slot)
 	if skew != nil {
 		_ = skew.Hold(uid, reason)
 	}
-	go r.watchSkew(slot, lease, client, h)
+	go r.watchSkew(slot, lease, client, h, stillHold)
 }
 
 // watchSkew heartbeats while the supervisor is alive. The socket
@@ -100,7 +117,7 @@ func (r *Runtime) holdSkew(slot int, lease supervisor.Lease, client *supervisor.
 // heartbeat error leaves the connection open so the dead-man stays
 // disarmed. Only a dead connection is redialed, and at most once a
 // second.
-func (r *Runtime) watchSkew(slot int, lease supervisor.Lease, client *supervisor.Client, h *skewHold) {
+func (r *Runtime) watchSkew(slot int, lease supervisor.Lease, client *supervisor.Client, h *skewHold, stillHold func(supervisor.Handshake) bool) {
 	defer func() {
 		if client != nil {
 			_ = client.Close()
@@ -120,7 +137,7 @@ func (r *Runtime) watchSkew(slot int, lease supervisor.Lease, client *supervisor
 			if _, err := os.Stat(sock); err == nil {
 				c, err := r.dialSlot(context.Background(), slot)
 				if err == nil {
-					if supervisor.Decide(supervisor.WireMajor, c.Handshake()) != supervisor.ActionHold {
+					if stillHold == nil || !stillHold(c.Handshake()) {
 						client = c
 						return
 					}

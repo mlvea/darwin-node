@@ -34,6 +34,19 @@ func (m *machine) adoptLive(ctx context.Context, lease supervisor.Lease, pod sup
 		m.noteHandshake(sess.Client().Handshake())
 	}
 	m.armLost()
+	if m.rt != nil {
+		m.rt.trackNetPolicy(m)
+	}
+	if err := m.pushCached(ctx); err != nil {
+		if m.rt != nil {
+			m.rt.untrackNetPolicy(m)
+		}
+		_ = sess.Close()
+		m.mu.Lock()
+		m.sess = nil
+		m.mu.Unlock()
+		return err
+	}
 	return nil
 }
 
@@ -74,6 +87,9 @@ func (m *machine) noteLost() {
 		cancel := m.hbCancel
 		sess := m.sess
 		m.mu.Unlock()
+		if m.rt != nil {
+			m.rt.untrackNetPolicy(m)
+		}
 		if cancel != nil {
 			cancel()
 		}
