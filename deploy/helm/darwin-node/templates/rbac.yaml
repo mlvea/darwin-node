@@ -32,11 +32,12 @@ rules:
   # Virtual-kubelet creates this node and patches its status.
   # The skew cordon also JSON-patches the node object. update is the
   # full-object verb; the agent itself calls patch, not update.
-  # NodeRestriction does not apply to this ServiceAccount, and the
-  # rule is not limited to one node name.
+  # list and watch supply NodeIP for the NetPolicySnapshot NodePort
+  # backends. NodeRestriction does not apply to this ServiceAccount,
+  # and the rule is not limited to one node name.
   - apiGroups: [""]
     resources: ["nodes"]
-    verbs: ["get", "create", "update", "patch"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
   - apiGroups: [""]
     resources: ["nodes/status"]
     verbs: ["update", "patch"]
@@ -45,9 +46,22 @@ rules:
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list", "watch"]
-  # The service informer lists at cluster scope for service environment variables.
+  # The service informer lists at cluster scope for service environment
+  # variables. The same verbs feed NetPolicySnapshot and the egress-only
+  # warning. EndpointSlices are the ready backends. NetworkPolicies are
+  # the egress compile and the ingress warning. Namespaces supply
+  # namespaceSelector labels.
   - apiGroups: [""]
     resources: ["services"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["namespaces"]
     verbs: ["get", "list", "watch"]
   - apiGroups: [""]
     resources: ["events"]
