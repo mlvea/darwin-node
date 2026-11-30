@@ -177,6 +177,11 @@ func runVK(ctx context.Context, cfg dnconfig.Config, k8s kubernetes.Interface, p
 	if err != nil {
 		return fmt.Errorf("kubelet tls: %w", err)
 	}
+	// Warn when a Service or an ingress NetworkPolicy selects a pod on
+	// this node. The watch does not admit or reject, and it does not push
+	// a NetPolicySnapshot.
+	stopEgress := provider.StartEgressOnlyWarnings(ctx, p, k8s)
+	defer stopEgress()
 	// Provider routes (exec, logs, stats) attach to this mux. Auth wraps it;
 	// the mux itself stays the inner handler so routes registered later are served.
 	mux := http.NewServeMux()
