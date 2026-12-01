@@ -109,9 +109,12 @@ hardware:
   cap). They do not attach `VZFileHandleNetworkDeviceAttachment`. The
   agent receives a dup of the NIC descriptor and must not read it
   while the gateway runs. ICMP is not forwarded and IPv4 fragments
-  are dropped. The static launchd plists do not pass the flag. Nothing
+  are dropped. The node plist and the historical slot plists pass
+  `--vm-network` `nat`. `cmd/darwin-node` checks that text, and
+  `hack/dev-standalone.sh` is checked for `--vm-network=nat`. Nothing
   in this path has run on a Mac Mini. See
-  [egress-gateway.md](egress-gateway.md).
+  [egress-gateway.md](egress-gateway.md) and
+  [vm-network-opt-in.md](vm-network-opt-in.md).
 - `VirtioSocketDevice.Connect` on the Virtualization queue, and taking
   the unix descriptor out of the unexported `rawConn` field. `Connect`
   has no context. Today's guest dials the host, so `Connect` completes
@@ -339,8 +342,17 @@ and checks that `CreatePod` still accepts the pod. Linux tests push
 the snapshot over a socketpair and apply it on a fake guest: VIP
 translation, a direct pod IP denied, deny mode, hard denies, service
 DNS, and teardown of a disallowed flow. They also cover a missing
-`netpolicy` capability on a new start and on recover. They do not
-attach `VZFileHandleNetworkDeviceAttachment`. That attachment, and
+`netpolicy` capability on a new start and on recover. SimVZ
+`TestStartVMUserspaceEnforcesDenyThenRepush` drives `StartVM` with the
+gateway on: an egress deny after the adopt push opens no host socket,
+and a later generation allows the dial.
+`TestUserspaceMissingNetPolicyFailsClosedOnSimVZ` expects the pod
+`Failed` with reason `UserspaceNetPolicyUnsupported`, no `BackOff`
+event, and no running VM.
+`TestCheckStartupUserspaceRequiresSupervisor` covers the only rejected
+startup combination: `userspace` on the agent role with
+`--vm-supervisor` off. These tests do not attach
+`VZFileHandleNetworkDeviceAttachment`. That attachment, and
 hardware-gate stage 3, are still a Mac Mini check. The stage 3
 scorecard does not include snapshot enforcement. See
 [netpolicy-push.md](netpolicy-push.md).

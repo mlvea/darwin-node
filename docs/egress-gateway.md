@@ -112,19 +112,35 @@ table resets the next TCP SYN.
 darwin-node --vm-supervisor=on --vm-network=userspace
 ```
 
-`DARWIN_NODE_VM_NETWORK` sets the same mode. An explicit flag wins.
-`--vm-network=userspace` on the agent role requires `--vm-supervisor=on`.
-The supervisor process accepts the flag on its own. The agent appends
-`--vm-network=userspace` to the supervisor command so launchd, which does
-not inherit the agent environment, still sees it.
+`DARWIN_NODE_VM_NETWORK` sets the same mode. An explicit flag wins,
+because `MergeEnv` runs before the flag is registered. Do not set that
+variable in `io.darwin-node.node.plist` while `--vm-network` is already
+an argument. `--vm-network` is not `--network-mode` and not
+`DARWIN_NODE_NETWORK_MODE`.
+
+`pkg/config.CheckStartup` rejects only one combination: `userspace` on
+the agent role when `--vm-supervisor` is off. The supervisor process
+accepts the flag on its own. The agent appends `--vm-network=userspace`
+to the supervisor command when that mode is on, so launchd, which does
+not inherit the agent environment, still sees it. On `nat` the spawn
+command does not append `--vm-network`.
+
+`deploy/launchd/io.darwin-node.node.plist` passes `--vm-network` `nat`.
+To opt in, change that string to `userspace` and also set
+`--vm-supervisor=on` plus a run directory. The historical slot plists
+pass `nat` as well. Do not install them. A supervised agent removes
+those jobs. `hack/dev-standalone.sh` passes `--vm-network=nat`.
+`deploy/helm/darwin-node` does not run the agent and does not render
+process arguments, so there is no Helm value for this flag. The steps
+are in [vm-network-opt-in.md](vm-network-opt-in.md).
 
 `--role=supervisor` without the flag keeps today's file-handle attachment
 (256 KiB send buffer, 1 MiB receive buffer) and does not parse frames.
 
 ## Hardware-pending
 
-Linux CI drives a fake guest over a socketpair. These checks need a Mac
-Mini and a real guest:
+Linux CI drives a fake guest over a socketpair and a SimVZ `StartVM`
+with the gateway on. These checks need a Mac Mini and a real guest:
 
 1. `VZFileHandleNetworkDeviceAttachment` on a socketpair whose buffers
    were requested at 4 MiB. `getsockopt(SO_SNDBUF)` on macOS should show
