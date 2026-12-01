@@ -97,7 +97,7 @@ func (e *Engine) runConnected(ctx context.Context, rec *podRecord, pod *corev1.P
 		return
 	}
 
-	now := metav1.Now()
+	now := metav1.NewTime(e.now())
 	rec.mu.Lock()
 	rec.machine = machine
 	rec.agent = cli
@@ -106,7 +106,11 @@ func (e *Engine) runConnected(ctx context.Context, rec *podRecord, pod *corev1.P
 	rec.phase = corev1.PodRunning
 	rec.reason = ""
 	rec.message = ""
-	rec.startedAt = &now
+	// start pinned this from status.startTime or from acceptance. Kubelet
+	// does not move it when the pod becomes Running.
+	if rec.startedAt == nil {
+		rec.startedAt = &now
+	}
 	rec.agentOK = true
 	rec.startupDone = !hasStartupProbe(pod.Spec.Containers[0])
 	// A readiness probe starts not-ready. One sample must not flip it;
@@ -173,6 +177,13 @@ func (e *Engine) watchGuestExit(rec *podRecord, cli *guest.Client) {
 }
 
 func (e *Engine) fail(rec *podRecord, err error) {
+	// A cancelled pull or boot surfaces as context.Canceled. When the
+	// deadline owns that cancel, the status reason is DeadlineExceeded.
+	if e.deadlineOwns(rec) {
+		e.onActiveDeadline(rec)
+		e.publishActiveDeadline(rec)
+		return
+	}
 	if errors.Is(err, supervisor.ErrNetPolicyUnsupported) {
 		e.failWith(rec, event.ReasonUserspaceNetPolicyUnsupported, err)
 		return
@@ -202,6 +213,15 @@ func (e *Engine) failWith(rec *podRecord, reason string, err error) {
 	}
 	rec.mu.Unlock()
 	e.teardown(context.Background(), rec, 0, false)
+	// Emit before the phase is visible. The probe watch and the deadline
+	// callback can both enter failWith; only the winner reaches here, and a
+	// reader that observes Failed must already be able to see the warning.
+	ev := event.ReasonFailed
+	switch reason {
+	case event.ReasonUserspaceNetPolicyUnsupported, ReasonDeadlineExceeded:
+		ev = reason
+	}
+	e.events.Warn(context.Background(), ev, msg)
 	rec.mu.Lock()
 	// Delete may have published its own terminal phase while Stop ran.
 	if rec.phase != corev1.PodFailed && rec.phase != corev1.PodSucceeded {
@@ -218,11 +238,6 @@ func (e *Engine) failWith(rec *podRecord, reason string, err error) {
 	if uid != "" && !e.slots.Holds(uid) {
 		e.removePodDir(uid)
 	}
-	ev := event.ReasonFailed
-	if reason == event.ReasonUserspaceNetPolicyUnsupported {
-		ev = reason
-	}
-	e.events.Warn(context.Background(), ev, guest.SanitizeGuestText(err.Error()))
 }
 
 // succeedWorkload marks a Running pod Succeeded after the guest reported
