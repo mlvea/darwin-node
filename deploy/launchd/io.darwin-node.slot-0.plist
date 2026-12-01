@@ -24,6 +24,15 @@
 		<string>--slot=0</string>
 		<string>--runtime=vz</string>
 		<string>--vm-supervisor-run-dir=/var/lib/darwin-node/run</string>
+		<!--
+			Must match the node agent's vm-network value. nat is the
+			default. userspace is accepted on role supervisor by itself.
+			Do not install this historical job. A live supervisor is a
+			transient plist, and the agent appends the flag when it
+			spawns the slot. See docs/vm-network-opt-in.md.
+		-->
+		<string>--vm-network</string>
+		<string>nat</string>
 	</array>
 	<!--
 		gui/<uid>, not the system domain. The directory

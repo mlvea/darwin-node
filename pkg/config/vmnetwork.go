@@ -53,19 +53,7 @@ func (v *VMNetwork) Normalize() {
 // Validate checks the mode. Userspace egress is parsed inside the
 // supervisor, so the agent role can select it only when supervisors are on.
 func (v *VMNetwork) Validate(sup Supervisor) error {
-	if v == nil {
-		return fmt.Errorf("nil vm network")
-	}
-	v.Normalize()
-	switch v.Mode {
-	case VMNetworkNAT, VMNetworkUserspace:
-	default:
-		return fmt.Errorf("vm network must be nat or userspace, got %q", v.Mode)
-	}
-	if v.Userspace() && sup.Role != RoleSupervisor && !sup.Enabled() {
-		return fmt.Errorf("--vm-network=userspace requires --vm-supervisor=on")
-	}
-	return nil
+	return CheckStartup(v, sup)
 }
 
 // Userspace reports whether the slot gateway should run.

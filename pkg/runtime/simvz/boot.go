@@ -24,6 +24,9 @@ func (m *machine) boot(ctx context.Context) error {
 	if err := m.openNIC(); err != nil {
 		return err
 	}
+	if err := m.startUserspace(); err != nil {
+		return err
+	}
 	life := m.startLife()
 	if m.faults.HoldAgent {
 		return nil

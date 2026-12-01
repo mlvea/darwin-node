@@ -11,6 +11,7 @@ import (
 	"github.com/mlvea/darwin-node/pkg/event"
 	"github.com/mlvea/darwin-node/pkg/guest"
 	"github.com/mlvea/darwin-node/pkg/runtime"
+	"github.com/mlvea/darwin-node/pkg/supervisor"
 
 	corev1 "k8s.io/api/core/v1"
 )
@@ -112,6 +113,12 @@ func isPermanentStartError(err error) bool {
 	}
 	var perm permanentStartError
 	if errors.As(err, &perm) && perm.Permanent() {
+		return true
+	}
+	// A supervisor that does not advertise netpolicy cannot run a
+	// userspace-gateway pod. Retrying StartVM would leave the pod
+	// Pending. The engine fails it once.
+	if errors.Is(err, supervisor.ErrNetPolicyUnsupported) {
 		return true
 	}
 	msg := strings.ToLower(err.Error())

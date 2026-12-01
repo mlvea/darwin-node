@@ -121,6 +121,15 @@ func (m *machine) cleanupGen(ctx context.Context, g *generation) {
 		m.finishIfIdle()
 		return
 	}
+	m.mu.Lock()
+	current := m.gen == g
+	m.mu.Unlock()
+	if current {
+		// The gateway dups the host NIC. Close it before this generation
+		// closes the originals, and leave a gateway a newer Start already
+		// installed on a replacement generation.
+		m.stopUserspace()
+	}
 	// stopped_xpc_exit is the post-Stop cleanup lag. A nil profile sleeps
 	// nothing. Context cancellation must not skip the closes below.
 	_ = m.replayDelay(ctx, PhaseStoppedXPCExit)

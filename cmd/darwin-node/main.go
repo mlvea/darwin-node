@@ -78,7 +78,7 @@ func buildCommand(start starter) (*cobra.Command, *dnconfig.Config, *shutdownGat
 			if err := sup.Validate(); err != nil {
 				return err
 			}
-			if err := vmnet.Validate(sup); err != nil {
+			if err := dnconfig.CheckStartup(&vmnet, sup); err != nil {
 				return err
 			}
 			observability.SetupSlog(cfg.LogLevel)
