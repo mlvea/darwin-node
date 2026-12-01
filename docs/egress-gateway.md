@@ -144,3 +144,9 @@ Mini and a real guest:
    allows, and loopback, the host's own addresses, and `100.64.0.1`
    except DHCP and DNS stay refused. An in-flight TCP flow that the
    new snapshot disallows is closed.
+
+Linux CI does not attach `VZFileHandleNetworkDeviceAttachment`.
+Hardware-gate stage 3 (`TestHW_MultiTenantNetworkIsolation`) scores
+isolation JSON and does not score item 6. Both the real attachment and
+that stage are still open on a Mac Mini. See
+[hardware-gate.md](hardware-gate.md).

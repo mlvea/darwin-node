@@ -89,9 +89,14 @@ commands and the `go test` line that scores isolation alone are in
 [hardware-gate.md](hardware-gate.md). The gateway those guests would
 use is `--vm-network=userspace`, which is not the default. See
 [egress-gateway.md](egress-gateway.md). v1 pods are egress-only and
-are not Service backends. The compiled `NetPolicySnapshot` is not yet
-enforced. See
-[network-policy-snapshot.md](network-policy-snapshot.md).
+are not Service backends. With `--vm-network=userspace` the agent
+pushes a `NetPolicySnapshot` and the gateway applies `Policy` and
+`Cluster` under one lock. Linux tests cover that on a fake guest.
+This stage does not attach `VZFileHandleNetworkDeviceAttachment` and
+does not score snapshot enforcement (cluster DNS from the snapshot,
+ClusterIP translation, a direct pod IP refused, NetworkPolicy deny,
+or an in-flight flow closed). Those checks remain hardware-pending.
+See [netpolicy-push.md](netpolicy-push.md).
 
 Stage 0 (budget 30s) checks all of: entitlement, `ulimit -n` >= 65536,
 unix socket path length, APFS free space, `pmset -g` field `sleep` is 0,

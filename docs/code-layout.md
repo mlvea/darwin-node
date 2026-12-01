@@ -79,20 +79,28 @@ gateway runs. NAT stays the default. See
 ## pkg/netpolicy
 
 `Compile` builds one versioned `NetPolicySnapshot` for one pod.
-When `Run` is called, `Compiler` watches informers and emits a snapshot
-when the sha256 changes. The process does not start the compiler.
-`Forward` is the publish function. The process does not call it, and
-the gateway does not yet enforce the snapshot. The Warning
-`EgressOnlyNodeV1` is recorded from `pkg/provider/egress_only.go`.
-The pod is still admitted. Chart get/list/watch on services,
-endpointslices, and network policies is granted only when
-`rbac.identity=serviceaccount`. See
-[network-policy-snapshot.md](network-policy-snapshot.md).
+`cmd/darwin-node` starts `Compiler` only when `--vm-network=userspace`
+and a list of pods, namespaces, services, nodes, endpointslices, and
+network policies is allowed. `Forbidden` or `Unauthorized` emits
+`NetPolicyRBAC` and leaves the gateways on the built-in default deny.
+`Forward` pushes each snapshot the compiler emits. Pushes go out after
+`StartVM`'s adopt, on `Recover` and re-adopt, and when the hash
+changes. `pkg/supervisor/netgw.ApplySnapshot` installs `Policy` and
+`Cluster` under one lock. NAT mode does not start the compiler. The
+Warning `EgressOnlyNodeV1` is recorded from
+`pkg/provider/egress_only.go`. The pod is still admitted. Chart
+get/list/watch on pods, services, endpointslices, network policies,
+and namespaces, plus list and watch on nodes, is granted only when
+`rbac.identity=serviceaccount`.
+See [network-policy-snapshot.md](network-policy-snapshot.md) and
+[netpolicy-push.md](netpolicy-push.md).
 
 ## Hardware-gate network scorecard
 
 Stage 3 `TestHW_MultiTenantNetworkIsolation` lives in `test/hwgate`.
-It scores JSON. It does not boot a VM. The skip rules and the
+It scores JSON. It does not boot a VM and it does not attach
+`VZFileHandleNetworkDeviceAttachment`. The scorecard does not cover a
+pushed `NetPolicySnapshot`. The skip rules and the
 `./scripts/hw-gate.sh --stage 3` exit codes are in
 [hardware-gate.md](hardware-gate.md). Nothing in that stage has run on
-a Mac Mini.
+a Mac Mini. See [netpolicy-push.md](netpolicy-push.md).
