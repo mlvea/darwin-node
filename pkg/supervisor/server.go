@@ -44,6 +44,14 @@ type Server struct {
 	// StopDeadline caps a hung VM stop after the caller's grace period.
 	// Zero means 10s. Tests set a shorter cap.
 	StopDeadline time.Duration
+	// HideNetPolicyFloor omits the accepted-generation report on hello.
+	// Set it before Serve. Tests use it for a supervisor that advertises
+	// netpolicy and does not send netpolicy_result. Production leaves it false.
+	HideNetPolicyFloor bool
+	// DropPushNetPolicy closes the control connection instead of answering
+	// that many push_net_policy requests. Set it before Serve. Tests use it
+	// to drop ctrl.sock. Production leaves it 0.
+	DropPushNetPolicy int
 	// Exit replaces os.Exit when that cap is exceeded. Nil means os.Exit.
 	Exit func(int)
 
@@ -95,6 +103,8 @@ type Server struct {
 	npHash          string
 	npAccepts       int
 	npApplies       int
+	hideFloor       bool
+	dropPush        int
 	workloadStarted bool
 	workloadExited  bool
 	workloadCode    *int32
@@ -166,6 +176,10 @@ func (s *Server) prepare(ctx context.Context) error {
 	s.acceptDone = make(chan struct{})
 	s.active = map[net.Conn]struct{}{}
 	s.ctx, s.cancel = context.WithCancel(ctx)
+	s.mu.Lock()
+	s.hideFloor = s.HideNetPolicyFloor
+	s.dropPush = s.DropPushNetPolicy
+	s.mu.Unlock()
 
 	if err := os.Remove(s.sock); err != nil && !errors.Is(err, os.ErrNotExist) {
 		s.cancel()
@@ -294,6 +308,9 @@ func (s *Server) serveConn(conn net.Conn) {
 		if err != nil {
 			return
 		}
+		if req.Op == opPushNetPolicy && s.consumeDropPush() {
+			return
+		}
 		s.touch()
 		resp, fds, done, derr := s.dispatch(s.ctx, req)
 		if derr != nil && resp.Err == "" {
@@ -332,6 +349,7 @@ func (s *Server) hello() message {
 		StartTimeNS:   s.started.UnixNano(),
 	}
 	s.stampVersion(&msg)
+	s.stampNetPolicyFloor(&msg)
 	return msg
 }
 

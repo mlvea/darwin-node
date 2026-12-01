@@ -24,6 +24,7 @@ type machine struct {
 	netFD  *os.File
 
 	mu          sync.Mutex
+	npMu        sync.Mutex
 	stopped     bool
 	lostNoted   bool
 	lostOnce    sync.Once

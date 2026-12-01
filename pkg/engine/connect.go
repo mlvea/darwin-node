@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -11,7 +10,6 @@ import (
 	"github.com/mlvea/darwin-node/pkg/guest"
 	"github.com/mlvea/darwin-node/pkg/runtime"
 	"github.com/mlvea/darwin-node/pkg/sidecar"
-	"github.com/mlvea/darwin-node/pkg/supervisor"
 	"github.com/mlvea/darwin-node/pkg/volume"
 
 	corev1 "k8s.io/api/core/v1"
@@ -173,8 +171,8 @@ func (e *Engine) watchGuestExit(rec *podRecord, cli *guest.Client) {
 }
 
 func (e *Engine) fail(rec *podRecord, err error) {
-	if errors.Is(err, supervisor.ErrNetPolicyUnsupported) {
-		e.failWith(rec, event.ReasonUserspaceNetPolicyUnsupported, err)
+	if reason, ok := netPolicyPodReason(err); ok {
+		e.failWith(rec, reason, err)
 		return
 	}
 	e.failWith(rec, "Failed", err)
@@ -218,11 +216,7 @@ func (e *Engine) failWith(rec *podRecord, reason string, err error) {
 	if uid != "" && !e.slots.Holds(uid) {
 		e.removePodDir(uid)
 	}
-	ev := event.ReasonFailed
-	if reason == event.ReasonUserspaceNetPolicyUnsupported {
-		ev = reason
-	}
-	e.events.Warn(context.Background(), ev, guest.SanitizeGuestText(err.Error()))
+	e.events.Warn(context.Background(), netPolicyEventReason(reason), guest.SanitizeGuestText(err.Error()))
 }
 
 // succeedWorkload marks a Running pod Succeeded after the guest reported
