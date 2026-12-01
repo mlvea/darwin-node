@@ -213,6 +213,15 @@ func (e *Engine) failWith(rec *podRecord, reason string, err error) {
 	}
 	rec.mu.Unlock()
 	e.teardown(context.Background(), rec, 0, false)
+	// Emit before the phase is visible. The probe watch and the deadline
+	// callback can both enter failWith; only the winner reaches here, and a
+	// reader that observes Failed must already be able to see the warning.
+	ev := event.ReasonFailed
+	switch reason {
+	case event.ReasonUserspaceNetPolicyUnsupported, ReasonDeadlineExceeded:
+		ev = reason
+	}
+	e.events.Warn(context.Background(), ev, msg)
 	rec.mu.Lock()
 	// Delete may have published its own terminal phase while Stop ran.
 	if rec.phase != corev1.PodFailed && rec.phase != corev1.PodSucceeded {
@@ -229,12 +238,6 @@ func (e *Engine) failWith(rec *podRecord, reason string, err error) {
 	if uid != "" && !e.slots.Holds(uid) {
 		e.removePodDir(uid)
 	}
-	ev := event.ReasonFailed
-	switch reason {
-	case event.ReasonUserspaceNetPolicyUnsupported, ReasonDeadlineExceeded:
-		ev = reason
-	}
-	e.events.Warn(context.Background(), ev, guest.SanitizeGuestText(err.Error()))
 }
 
 // succeedWorkload marks a Running pod Succeeded after the guest reported
