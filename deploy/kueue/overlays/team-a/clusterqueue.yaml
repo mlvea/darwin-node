@@ -1,0 +1,32 @@
+# Copy this file per team. This example is a fleet whose
+# darwin.node/vm-slot allocatable sums to 2: nominalQuota 1 is the
+# guarantee, borrowingLimit 1 is the idle slot the other team can
+# lend. Sum of nominalQuota in cohort darwin-fleet must equal the
+# fleet's slot capacity. Preemption stays Never, so a borrowed slot
+# is returned only when that VM exits.
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata:
+  name: team-a
+spec:
+  cohortName: darwin-fleet
+  queueingStrategy: BestEffortFIFO
+  namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: team-a
+  admissionScope:
+    admissionMode: UsageBasedAdmissionFairSharing
+  preemption:
+    reclaimWithinCohort: Never
+    borrowWithinCohort:
+      policy: Never
+    withinClusterQueue: Never
+  resourceGroups:
+    - coveredResources:
+        - darwin.node/vm-slot
+      flavors:
+        - name: darwin-macos-slot
+          resources:
+            - name: darwin.node/vm-slot
+              nominalQuota: "1"
+              borrowingLimit: "1"
