@@ -79,7 +79,8 @@ After the handshake the calls are:
 | `StartVM` | create and start the only VM. The same boot id is idempotent. A different boot id while a VM exists is `slot_busy`. |
 | `InspectVM` | boot id, token, pid, start time, pod identity, image digest, state. |
 | `PauseAndSaveVM` | pause and write a state file. |
-| `StopVM` | stop the VM. The process then exits 0. A stop with no VM does not exit. |
+| `StopVM` | stop the VM. The process then exits 0. A stop with no VM does not exit. `StopVM` also resets the network-policy generation floor. |
+| `push_net_policy` | install one `NetPolicySnapshot` on the slot's userspace gateway. Capability `netpolicy`. `wire_minor` stays 0. See [netpolicy-push.md](netpolicy-push.md). |
 | `AttachChannels` | pass two file descriptors with `SCM_RIGHTS`. |
 
 `AttachChannels` passes, in order:
@@ -246,11 +247,18 @@ when the flag is off.
 2. Restart the agent. Supervisors that are already running are not
    restarted. They keep the previous binary.
 3. The new agent handshakes. An equal wire major reattaches, checks the
-   lease and the pod, and leaves the VM running. A wire-major mismatch,
+   lease and the pod, and leaves the VM running. With
+   `--vm-network=userspace`, that re-adopt pushes the cached
+   `NetPolicySnapshot` on `ctrl.sock`. A wire-major mismatch,
    a supervisor that sends no wire major, or a protocol-major rejection
    does not stop the VM. The slot stays held. The node is cordoned with
    condition `SupervisorVersionSkew` / `WireMajorMismatch` and a warning
-   event of that reason. The slot is released once when that supervisor
+   event of that reason. With `--vm-network=userspace`, a running
+   supervisor that omits capability `netpolicy` is the same hold, with
+   reason `UserspaceNetPolicyUnsupported`. A new pod in that mode is
+   refused before `StartVM`: the slot is released and the node is not
+   cordoned. NAT mode does not check the capability. The slot is
+   released once when that supervisor
    exits. The node is made schedulable again only while
    `darwin-node.io/cordoned-by=supervisor-skew` is still set. An
    operator cordon is left in place. The clear is a JSON patch of
@@ -276,9 +284,13 @@ a supervisor, and only when that process was given a vz runtime.
 These paths are implemented and compile for `darwin/arm64`. They have
 not been run on Apple hardware in this change:
 
-- A file-handle NIC actually moving frames. The socketpair, buffer
-  sizes, and `VZFileHandleNetworkDeviceAttachment` call are in place.
-  The agent does not yet bridge those frames to host NAT.
+- A file-handle NIC actually moving frames on a Mac Mini. The
+  socketpair, buffer sizes, and `VZFileHandleNetworkDeviceAttachment`
+  call are in place. With `--vm-network=nat` the agent holds the
+  descriptor and does not bridge it to host NAT, so that guest has no
+  host network. `--vm-network=userspace` parses the frames inside the
+  supervisor and applies a pushed `NetPolicySnapshot` there. Linux
+  tests use a fake guest. See [egress-gateway.md](egress-gateway.md).
 - `VirtioSocketDevice.Connect` on the Virtualization queue, and taking
   the unix descriptor out of the unexported `rawConn` field. v3's
   `Connect` has no context. If the guest never listens, the call may

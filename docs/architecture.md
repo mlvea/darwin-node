@@ -230,15 +230,24 @@ guest has no host network. NAT stays the default until the Mac Mini
 checks in [egress-gateway.md](egress-gateway.md) pass. Those checks
 have not been run.
 
-`pkg/netpolicy` compiles a versioned `NetPolicySnapshot` (cluster DNS,
-ready Service backends, and egress allows). The gateway does not yet
-enforce it. When a Service selector or an ingress NetworkPolicy matches
-a pod on this node, the provider records Warning `EgressOnlyNodeV1`
-and still admits the pod. The chart grants get, list, and watch on
-services, endpointslices, and network policies only when
+With `--vm-network=userspace`, `pkg/netpolicy` compiles a versioned
+`NetPolicySnapshot` (cluster DNS, ready Service backends, and egress
+allows) and the agent pushes it on `ctrl.sock` after `StartVM`'s
+adopt, on `Recover` and re-adopt, and when the hash changes.
+`pkg/supervisor/netgw` applies `Policy` and `Cluster` under one lock.
+The compiler starts only in that mode, and only when a list of pods,
+namespaces, services, nodes, endpointslices, and network policies is
+allowed. A supervisor that omits capability `netpolicy` fails closed.
+NAT does not compile or push. When a Service selector or an ingress
+NetworkPolicy matches a pod on this node, the provider records Warning
+`EgressOnlyNodeV1` and still admits the pod. The chart grants get,
+list, and watch on pods, services, endpointslices, network policies,
+and namespaces, plus list and watch on nodes, only when
 `rbac.identity=serviceaccount`. The default node identity does not get
-those rules. See
-[network-policy-snapshot.md](network-policy-snapshot.md).
+those rules. A real `VZFileHandleNetworkDeviceAttachment` and
+hardware-gate stage 3 remain Mac Mini checks. See
+[network-policy-snapshot.md](network-policy-snapshot.md) and
+[netpolicy-push.md](netpolicy-push.md).
 
 Hardware-gate stage 3 scores `TestHW_MultiTenantNetworkIsolation` from
 JSON. It skips unless the host is Apple silicon,
@@ -246,9 +255,11 @@ JSON. It skips unless the host is Apple silicon,
 `DARWIN_NODE_HW_GATE_NET_RESULT` is set.
 `DARWIN_NODE_HW_GATE_EXECUTE=1` without a result refuses to pass.
 `./scripts/hw-gate.sh --stage 3` exits 1 on a failed scorecard and
-exits 2 while the older stage 3 skeletons still skip. Nothing in that
-stage has run on a Mac Mini. See
-[hardware-gate.md](hardware-gate.md). This module requires Go 1.26.3.
+exits 2 while the older stage 3 skeletons still skip. The scorecard
+does not attach `VZFileHandleNetworkDeviceAttachment` and does not
+cover snapshot enforcement. Nothing in that stage has run on a Mac
+Mini. See [hardware-gate.md](hardware-gate.md). This module requires
+Go 1.26.3.
 
 ## hostPort and attach
 
@@ -552,7 +563,7 @@ that flag.
 | `pkg/runtime/supervised` | Agent-side adapter for `--vm-supervisor=on`. First attach and `Recover` call `supervisor.Adopt` (a fresh Connect over `SCM_RIGHTS`) |
 | `pkg/supervisor` | Slot control socket, `supervisor.Adopt`, boot lease, peer-uid check, edge-triggered death watch. See [vm-supervisor.md](vm-supervisor.md) |
 | `pkg/supervisor/netgw` | Per-slot userspace egress gateway (gVisor netstack, DHCP, ARP, DNS, dial policy). Started only for `--vm-network=userspace`. See [egress-gateway.md](egress-gateway.md) |
-| `pkg/netpolicy` | Compiles a versioned `NetPolicySnapshot`. The gateway does not yet enforce it. See [network-policy-snapshot.md](network-policy-snapshot.md) |
+| `pkg/netpolicy` | Compiles a versioned `NetPolicySnapshot`. With `--vm-network=userspace` the agent pushes it and `pkg/supervisor/netgw` applies `Policy` and `Cluster` under one lock. See [netpolicy-push.md](netpolicy-push.md) |
 | `pkg/guest` | Agent protocol, client, server, transports |
 | `pkg/capacity` | Slot table, fail-closed acquire/release |
 | `pkg/image` | OCI pull/cache/verify. Pod overlays are per-file `clonefile` of `disk.img` and `aux.img`. See [pod-disk-clone.md](pod-disk-clone.md) |

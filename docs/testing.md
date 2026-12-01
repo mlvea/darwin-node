@@ -335,9 +335,15 @@ has run on a Mac Mini.
 
 `pkg/netpolicy` tests compile a `NetPolicySnapshot` and check
 `AllowGuest`. The provider test records Warning `EgressOnlyNodeV1`
-and checks that `CreatePod` still accepts the pod. The gateway does
-not yet enforce the snapshot. See
-[network-policy-snapshot.md](network-policy-snapshot.md).
+and checks that `CreatePod` still accepts the pod. Linux tests push
+the snapshot over a socketpair and apply it on a fake guest: VIP
+translation, a direct pod IP denied, deny mode, hard denies, service
+DNS, and teardown of a disallowed flow. They also cover a missing
+`netpolicy` capability on a new start and on recover. They do not
+attach `VZFileHandleNetworkDeviceAttachment`. That attachment, and
+hardware-gate stage 3, are still a Mac Mini check. The stage 3
+scorecard does not include snapshot enforcement. See
+[netpolicy-push.md](netpolicy-push.md).
 
 The fault-free
 `FuzzNodeLifecycle` replay list is

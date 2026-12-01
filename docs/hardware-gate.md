@@ -130,6 +130,16 @@ both slots, records more than 300 sequential boots, and points the test
 at the assembled JSON. Linux CI scores that JSON, the frame codec, and
 the skip decision. It does not attach `VZFileHandleNetworkDeviceAttachment`.
 
+The scorecard does not cover a pushed `NetPolicySnapshot`: a
+`*.svc.cluster.local` name from that snapshot, ClusterIP translation to
+a listed backend, a direct dial to that backend's pod IP refused,
+NetworkPolicy deny mode, or closing an in-flight flow the new snapshot
+disallows. `ApplySnapshot` does those on a fake guest in Linux tests.
+A real `VZFileHandleNetworkDeviceAttachment` on a Mac Mini, and this
+stage, are still hardware-pending. See
+[egress-gateway.md](egress-gateway.md) and
+[netpolicy-push.md](netpolicy-push.md).
+
 Pass when every row below is true. One miss fails the test.
 
 | Check | Pass |

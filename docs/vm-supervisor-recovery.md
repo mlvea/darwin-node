@@ -21,7 +21,10 @@ For each supervisor slot:
 - The lease matches a pod directory left under `cache/pods/<uid>`. The VM
   is adopted on a fresh guest connection. The engine holds that pod's slot,
   so the directory, the disk, and `control/agent-token` are kept. No new VM
-  is booted.
+  is booted. With `--vm-network=userspace`, that adopt pushes the cached
+  `NetPolicySnapshot` on `ctrl.sock`. A supervisor that does not advertise
+  `netpolicy` is held instead of adopted. See
+  [netpolicy-push.md](netpolicy-push.md).
 - No pod directory matches the lease. The supervisor is told to stop the
   VM and the slot is released.
 - The host boot recorded when the pod reached `Running` differs from

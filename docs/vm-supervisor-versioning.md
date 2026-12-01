@@ -25,8 +25,11 @@ The supervisor hello carries:
 
 Both sides ignore JSON fields they do not know. A minor that is ahead
 or behind an equal major is re-adopted. Unknown capability names do not
-turn features on. The features this agent understands are `heartbeat`
-and `pause`. Pause is refused when the peer does not list it.
+turn features on. The features this agent understands are `heartbeat`,
+`pause`, and `netpolicy`. Pause is refused when the peer does not list
+it. `netpolicy` is the userspace snapshot push (`push_net_policy` on
+`ctrl.sock`). It is not a new handshake field, so `wire_minor` stays 0.
+A supervisor built before that capability does not advertise it.
 
 `wire_minor` is 0 for the field set in the table. Adding a field bumps
 `wire_minor` and the key list checked by
@@ -46,6 +49,33 @@ VM is then stopped because the workload is finished.
 
 `workload_started: false` on an equal-major re-adopt means the command
 may be sent once. That is the crash before the note was recorded.
+
+## Userspace `netpolicy`
+
+`--vm-network=nat` does not read this capability. With
+`--vm-network=userspace` the agent fails closed when the hello omits
+`netpolicy`.
+
+- A new pod is refused before `StartVM`. No VM is created. The pod
+  fails with reason `UserspaceNetPolicyUnsupported`, the slot is
+  released, and the node is not cordoned.
+- A VM that is already running (adopt or recover) is held the same way
+  a wire-major mismatch is held. The agent does not call `StopVM`. The
+  control connection stays up so the dead-man stays disarmed, and a
+  later dial that advertises `netpolicy` does not free the slot. The
+  slot stays occupied until that supervisor process exits. The hold
+  text is `supervisor does not advertise netpolicy; userspace gateway
+  left running with the default policy; slot N`. The pod placeholder
+  reason and the warning event reason are
+  `UserspaceNetPolicyUnsupported`. The node condition type stays
+  `SupervisorVersionSkew`. Its reason is
+  `UserspaceNetPolicyUnsupported` when the hold text contains
+  `does not advertise netpolicy`.
+- A wire-major mismatch is decided first and keeps reason
+  `WireMajorMismatch`, even when `netpolicy` is also missing.
+
+The push itself, the compiler, and the generation floor are in
+[netpolicy-push.md](netpolicy-push.md).
 
 ## Mismatched major
 
@@ -86,9 +116,11 @@ the condition `SupervisorVersionSkew` can be visible while
 resourceVersion, the patch tests it and retries on a conflict or a
 failed test. The agent calls patch. It does not call update.
 
-`deploy/helm/darwin-node` (chart 0.3.1) grants `get`, `create`,
-`update`, and `patch` on `nodes`, and `update` and `patch` on
-`nodes/status`, when `rbac.identity=serviceaccount`. The default
+`deploy/helm/darwin-node` (chart 0.3.1) grants `get`, `list`, `watch`,
+`create`, `update`, and `patch` on `nodes`, and `update` and `patch` on
+`nodes/status`, when `rbac.identity=serviceaccount`. `list` and `watch`
+also supply Node `InternalIP` values for `NetPolicySnapshot` NodePort
+backends. The default
 `rbac.identity=node` renders no ClusterRole. That Mac authenticates
 as `system:node:<nodename>`. On Kubernetes 1.32 and 1.35 the Node authorizer
 allows `create`, `update`, and `patch` on the node object, and
@@ -141,3 +173,9 @@ tests in this change use the fake runtime and unix sockets.
 3. Re-adopt a same-major supervisor with a different git sha. The pod
    reattaches, and a `restartPolicy: Never` command is not started
    twice.
+4. With `--vm-network=userspace`, recover a supervisor that does not
+   advertise `netpolicy`. The VM stays up, the slot stays held, and
+   the node is cordoned `SupervisorVersionSkew` /
+   `UserspaceNetPolicyUnsupported`. A new userspace pod on a supervisor
+   that omits the capability is refused before `StartVM` and does not
+   cordon the node.

@@ -213,9 +213,21 @@ tab and choose **Report a vulnerability**.
   selects one, the agent records Warning `EgressOnlyNodeV1` with
   message `darwin-node v1 pods are egress-only and cannot serve as Service ingress backends`.
   The pod is still admitted. The same pod and object are not warned
-  again until the match disappears and returns. `pkg/netpolicy` compiles
-  a `NetPolicySnapshot`. The gateway does not yet enforce it. See
-  [docs/network-policy-snapshot.md](docs/network-policy-snapshot.md).
+  again until the match disappears and returns. With
+  `--vm-network=userspace` the agent compiles a `NetPolicySnapshot` and
+  pushes it on `ctrl.sock` after `StartVM`'s adopt, on recover and
+  re-adopt, and when the hash changes. The gateway applies `Policy`
+  and `Cluster` under one lock. The compiler starts only in that mode,
+  and only when a list of pods, namespaces, services, nodes,
+  endpointslices, and network policies is allowed. `Forbidden` or
+  `Unauthorized` emits `NetPolicyRBAC` once and leaves gateways on the
+  built-in default deny. A supervisor that omits capability `netpolicy`
+  fails closed: a new pod is refused before `StartVM` (slot released,
+  node not cordoned); a VM already running is held without `StopVM`
+  and the node is cordoned `SupervisorVersionSkew` /
+  `UserspaceNetPolicyUnsupported`. NAT does not compile, push, or
+  check the capability. See
+  [docs/netpolicy-push.md](docs/netpolicy-push.md).
 - `--vm-network` defaults to `nat` (`VZNATNetworkDeviceAttachment`).
   `--vm-network=userspace` or `DARWIN_NODE_VM_NETWORK=userspace` runs a
   per-slot gVisor egress gateway inside that slot's
@@ -239,14 +251,20 @@ tab and choose **Report a vulnerability**.
   with userspace on, because launchd does not inherit the agent
   environment. Building requires Go 1.26.3. gVisor
   (`gvisor.dev/gvisor`) is Apache-2.0 and is recorded in
-  [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES). None of this path has
-  been run on a Mac Mini. See
+  [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES). Linux tests apply a
+  pushed snapshot on a fake guest. They do not attach
+  `VZFileHandleNetworkDeviceAttachment`. Hardware-gate stage 3 does
+  not score snapshot enforcement. Neither has been run on a Mac Mini.
+  Leave the default at NAT until those checks pass. See
   [docs/egress-gateway.md](docs/egress-gateway.md).
-- The chart grants get, list, and watch on `services`,
-  `endpointslices` (`discovery.k8s.io`), and `networkpolicies`
-  (`networking.k8s.io`) only when `rbac.identity=serviceaccount`.
-  The default `rbac.identity=node` renders no Role and does not
-  receive those rules. See [docs/security.md](docs/security.md).
+- The chart grants get, list, and watch on `pods`, `services`,
+  `namespaces`, `endpointslices` (`discovery.k8s.io`), and
+  `networkpolicies` (`networking.k8s.io`), and list and watch on
+  `nodes` beside get, create, update, and patch, only when
+  `rbac.identity=serviceaccount`. The compiler uses those reads only
+  for `--vm-network=userspace`. The default `rbac.identity=node`
+  renders no Role and does not receive those rules. See
+  [docs/security.md](docs/security.md).
 - Hardware-gate stage 3 scores `TestHW_MultiTenantNetworkIsolation`
   from JSON: ARP spoof of the neighbour and the gateway, dials to
   `127.0.0.1:10250`, the host on `:10250`, `:22`, and `:5900`,
@@ -260,7 +278,9 @@ tab and choose **Report a vulnerability**.
   With the gateway variable unset the test skips even when execute is
   set. `./scripts/hw-gate.sh --stage 3` exits 1 when that test fails.
   A skip continues into the older stage 3 skeletons, which still skip,
-  so the script exits 2. Nothing in this stage has run on a Mac Mini.
+  so the script exits 2. The scorecard does not cover snapshot
+  enforcement on a real `VZFileHandleNetworkDeviceAttachment`. Nothing
+  in this stage has run on a Mac Mini.
   See [docs/hardware-gate.md](docs/hardware-gate.md) and
   [docs/HARDWARE_VALIDATION.md](docs/HARDWARE_VALIDATION.md).
 

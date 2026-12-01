@@ -582,7 +582,7 @@ then an explicit flag.
 
 | Variable | Default | Flag | Meaning |
 |---|---|---|---|
-| `DARWIN_NODE_VM_NETWORK` | `nat` | `--vm-network` | `nat` keeps `VZNATNetworkDeviceAttachment` on the in-process runtime. `userspace` runs the per-slot gVisor egress gateway inside the supervisor and requires `--vm-supervisor=on` on the agent. The supervisor process accepts the flag on its own. An unknown value fails `Validate` |
+| `DARWIN_NODE_VM_NETWORK` | `nat` | `--vm-network` | `nat` keeps `VZNATNetworkDeviceAttachment` on the in-process runtime and does not compile or push a `NetPolicySnapshot`. `userspace` runs the per-slot gVisor egress gateway inside the supervisor, requires `--vm-supervisor=on` on the agent, and is the only mode that compiles and pushes the snapshot. The supervisor process accepts the flag on its own. An unknown value fails `Validate`. An explicit flag wins over `DARWIN_NODE_VM_NETWORK` |
 
 v1 pods are egress-only: no cluster-routable pod IP, and the pod is not
 a Service backend. The guest lease under userspace is `100.64.0.2`.
@@ -593,10 +593,22 @@ supervisor with userspace on, it appends `--vm-network=userspace`,
 because launchd does not inherit the agent environment. The static
 plists in `deploy/launchd` (`io.darwin-node.node.plist` and the
 historical `io.darwin-node.slot-*.plist` files) do not pass the flag.
-`pkg/netpolicy` compiles a `NetPolicySnapshot` that the gateway does
-not yet enforce. NAT stays the default until the Mac Mini checks in
-[egress-gateway.md](egress-gateway.md) pass. Those checks have not
-been run. See also
+With `userspace`, the agent pushes each pod's `NetPolicySnapshot` on
+`ctrl.sock` after `StartVM`'s adopt, on `Recover` and re-adopt (the
+agent's reconnect to a supervisor that is still running), and when the
+compiled hash changes. `ApplySnapshot` replaces `Policy` and `Cluster`
+under one lock. The compiler starts only in this mode, and only when a
+list of pods, namespaces, services, nodes, endpointslices, and network
+policies is allowed. `Forbidden` or `Unauthorized` emits `NetPolicyRBAC`
+once and leaves the gateways on the built-in default deny. A supervisor
+that omits capability `netpolicy` fails closed: a new pod is refused
+before `StartVM` (slot released, node not cordoned); a VM already
+running is held without `StopVM` and the node is cordoned
+`SupervisorVersionSkew` / `UserspaceNetPolicyUnsupported`. NAT stays
+the default until a real `VZFileHandleNetworkDeviceAttachment` and
+hardware-gate stage 3 have been run on a Mac Mini. Those checks have
+not been run. See [egress-gateway.md](egress-gateway.md),
+[netpolicy-push.md](netpolicy-push.md), and
 [network-policy-snapshot.md](network-policy-snapshot.md).
 
 ## Helm (optional skeleton)
@@ -638,23 +650,25 @@ issued. Secret get, ConfigMap get, pod delete, pod status update, and
 A pod in any other namespace cannot receive a projected service account
 token from this node.
 
-That identity's ClusterRole also grants `get`, `create`, `update`, and
-`patch` on `nodes`, and `update` and `patch` on `nodes/status`. The
+That identity's ClusterRole also grants `get`, `list`, `watch`,
+`create`, `update`, and `patch` on `nodes`, and `update` and `patch`
+on `nodes/status`. The
 supervisor-skew cordon is a JSON patch of the node object
 (`spec.unschedulable` and `darwin-node.io/cordoned-by`), so it needs
 `patch` on `nodes`. The agent does not call update. The rule is
 cluster-wide, and NodeRestriction does not apply to a ServiceAccount,
 so this account can change any node's spec. Prefer `rbac.identity=node`.
 
-That ClusterRole also grants `get`, `list`, and `watch` on `services`,
-on `endpointslices` (`discovery.k8s.io`), and on `networkpolicies`
-(`networking.k8s.io`), plus `get`, `list`, and `watch` on `namespaces`
-and `list` and `watch` on `nodes`. Those reads feed the egress-only
-warning and `NetPolicySnapshot`. They are rendered only when
-`rbac.identity=serviceaccount`. The default `node` identity renders no
-Role and does not receive them. The Node authorizer may already allow
-Services. It does not grant EndpointSlices, NetworkPolicies, or
-namespace label reads through this chart. See
+That ClusterRole also grants `get`, `list`, and `watch` on `pods`,
+`services`, `namespaces`, `endpointslices` (`discovery.k8s.io`), and
+`networkpolicies` (`networking.k8s.io`), plus `list` and `watch` on
+`nodes` beside `get`, `create`, `update`, and `patch`. Those reads
+feed the egress-only warning and `NetPolicySnapshot`. The compiler
+uses them only when `--vm-network=userspace`. They are rendered only
+when `rbac.identity=serviceaccount`. The default `node` identity
+renders no Role and does not receive them. The Node authorizer may
+already allow Services. It does not grant EndpointSlices,
+NetworkPolicies, or namespace label reads through this chart. See
 [network-policy-snapshot.md](network-policy-snapshot.md).
 
 The default identity renders no ClusterRole. The Mac is

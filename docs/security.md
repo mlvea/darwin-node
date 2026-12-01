@@ -84,10 +84,33 @@ and returns. A policy that only isolates ingress, with
 
 `pkg/netpolicy` compiles a versioned `NetPolicySnapshot` for one pod
 (cluster DNS records, ready EndpointSlice backends, and egress allows
-from NetworkPolicy). The gateway does not yet enforce that snapshot.
-The dial gate that runs today is the built-in policy in
-`pkg/supervisor/netgw`. Detail:
-[network-policy-snapshot.md](network-policy-snapshot.md).
+from NetworkPolicy). The compiler and the push run only when
+`--vm-network=userspace`. Before the compiler starts, the agent lists
+pods, namespaces, services, nodes, endpointslices, and network
+policies with `limit=1`. `Forbidden` or `Unauthorized` is logged once,
+recorded as event `NetPolicyRBAC`, and the compiler is not started.
+The process keeps running. Userspace gateways then stay on the
+built-in default deny: cluster and private ranges stay refused, and
+`*.svc.cluster.local` is NXDOMAIN. Any other probe error is logged
+and the compiler still starts. NAT mode does not compile, push, or
+check capability `netpolicy`.
+
+The agent pushes each snapshot on `ctrl.sock` (`push_net_policy`)
+after `StartVM`, on that start's adopt; on `Recover` and re-adopt,
+which is the agent's reconnect to a supervisor that is still running;
+and whenever the compiler emits a new hash. `ApplySnapshot` replaces
+`Policy` and `Cluster` under one admission lock, then closes the host
+socket of any tracked flow the new snapshot disallows. Hard denies
+still win. A supervisor that does not advertise `netpolicy` fails
+closed: a new pod is refused before `StartVM` (reason
+`UserspaceNetPolicyUnsupported`, slot released, node not cordoned); a
+VM that is already running is held without `StopVM` until that
+supervisor exits, and the node is cordoned
+`SupervisorVersionSkew` / `UserspaceNetPolicyUnsupported`. A
+wire-major mismatch is decided first and keeps reason
+`WireMajorMismatch`. Detail:
+[network-policy-snapshot.md](network-policy-snapshot.md) and
+[netpolicy-push.md](netpolicy-push.md).
 
 `--vm-network` defaults to `nat`, which keeps
 `VZNATNetworkDeviceAttachment` on the in-process runtime.
@@ -109,11 +132,16 @@ IPv4 or ARP are dropped. Hard denies, which an allow CIDR does not
 lift, are `127.0.0.0/8`, `0.0.0.0/8`, `::1`, `::`, every address
 currently assigned to a host interface on every port (this covers
 `:10250`, `:22`, and `:5900` when they are bound on a host address),
-and `100.64.0.1` except UDP/67, UDP/53, and TCP/53. These ranges are
-denied unless an allow CIDR contains the address: `10.0.0.0/8`,
+and `100.64.0.1` except UDP/67, UDP/53, and TCP/53. Before the first
+snapshot, these ranges are denied unless an allow CIDR contains the
+address: `10.0.0.0/8`,
 `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `169.254.0.0/16`
 (including the instance metadata address `169.254.169.254`),
-`fe80::/10`, and multicast. Each slot defaults to 4096 conntrack
+`fe80::/10`, and multicast. A pushed snapshot replaces that allow
+decision. `allow-public` permits destinations outside `denied_cidrs`,
+and a service VIP even when the ClusterIP is private. `deny` permits
+only an explicit rule, and an explicit rule wins over `denied_cidrs`.
+Hard denies are unchanged. Each slot defaults to 4096 conntrack
 entries. The cap is taken before the TCP handshake finishes. UDP idle
 is 60s. A TCP handshake that does not finish in 30s is reset.
 
@@ -125,11 +153,13 @@ in the supervisor. With `--vm-supervisor=on` and `--vm-network` left at
 `nat`, the supervisor attaches the file-handle NIC and does not start
 the gateway, so that guest has no host network.
 
-Linux tests drive a fake guest over a socketpair. They do not attach
-`VZFileHandleNetworkDeviceAttachment`. The Mac Mini checks in
-[egress-gateway.md](egress-gateway.md) have not been run. Leave the
-default at NAT until they pass. Building this tree requires Go 1.26.3
-(`go 1.26.3` in `go.mod`).
+Linux tests drive a fake guest over a socketpair and apply a pushed
+snapshot there. They do not attach
+`VZFileHandleNetworkDeviceAttachment`. Hardware-gate stage 3 scores
+isolation JSON and does not score snapshot enforcement. Neither has
+been run on a Mac Mini. Leave the default at NAT until the checks in
+[egress-gateway.md](egress-gateway.md) pass. Building this tree
+requires Go 1.26.3 (`go 1.26.3` in `go.mod`).
 
 Hardware-gate stage 3 scores `TestHW_MultiTenantNetworkIsolation` from
 JSON produced outside the test: ARP spoof of the neighbour and the
@@ -145,8 +175,10 @@ the gateway variable unset the test skips even when execute is set, so
 a NAT or `bridge100` run is not scored as isolation.
 `./scripts/hw-gate.sh --stage 3` exits 1 when the isolation test fails.
 A skip does not end the script by itself. The older stage 3 skeletons
-still skip, so the script exits 2. Nothing in this stage has run on a
-Mac Mini. See [hardware-gate.md](hardware-gate.md).
+still skip, so the script exits 2. The scorecard does not attach
+`VZFileHandleNetworkDeviceAttachment` and does not cover snapshot
+enforcement. Nothing in this stage has run on a Mac Mini. See
+[hardware-gate.md](hardware-gate.md).
 
 ## API-server auth test
 
@@ -252,22 +284,26 @@ denied, a cordon this agent meant to take is left unset, and one it
 already took stays until a client that can patch the node object
 clears it.
 
-`rbac.identity=serviceaccount` grants `get`, `create`, `update`, and
-`patch` on `nodes` (chart 0.3.1) so that identity can make the same
-write. The agent calls patch, not update. The rule is cluster-wide.
+`rbac.identity=serviceaccount` grants `get`, `list`, `watch`, `create`,
+`update`, and `patch` on `nodes` (chart 0.3.1) so that identity can
+make the same write. `list` and `watch` also feed NodePort backends in
+a `NetPolicySnapshot`. The agent calls patch, not update. The rule is cluster-wide.
 NodeRestriction does not apply to a ServiceAccount, so this identity
 can change any node's spec. Prefer `rbac.identity=node`.
 
 The same serviceaccount ClusterRole grants `get`, `list`, and `watch`
-on `services`, on `endpointslices` (`discovery.k8s.io`), and on
-`networkpolicies` (`networking.k8s.io`). It also grants `get`, `list`,
-and `watch` on `namespaces`, and adds `list` and `watch` on `nodes`
-beside the verbs above. Those reads feed the egress-only warning and
-`NetPolicySnapshot` (`namespaceSelector` labels, and Node `InternalIP`
-for NodePort backends). `rbac.identity=node` is the chart default and
-renders no Role and no ClusterRole, so it does not receive those
-list/watch rules. The Node authorizer may already allow Services. It
-does not grant EndpointSlices, NetworkPolicies, or namespace label
+on `pods`, on `services`, on `endpointslices` (`discovery.k8s.io`),
+and on `networkpolicies` (`networking.k8s.io`). It also grants `get`,
+`list`, and `watch` on `namespaces`, and adds `list` and `watch` on
+`nodes` beside `get`, `create`, `update`, and `patch`. Those reads
+feed the egress-only warning and `NetPolicySnapshot`
+(`namespaceSelector` labels, and Node `InternalIP` for NodePort
+backends). The compiler starts only for `--vm-network=userspace`, and
+only when a list of pods, namespaces, services, nodes, endpointslices,
+and network policies is allowed. `rbac.identity=node` is the chart
+default and renders no Role and no ClusterRole, so it does not receive
+those list/watch rules. The Node authorizer may already allow Services.
+It does not grant EndpointSlices, NetworkPolicies, or namespace label
 reads, and this chart does not add a binding for the node identity.
 A node-identity install that compiles snapshots needs that binding
 separately. See [network-policy-snapshot.md](network-policy-snapshot.md).

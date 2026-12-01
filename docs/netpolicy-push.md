@@ -48,9 +48,8 @@ capability list beside `heartbeat` and `pause`. `wire_minor` stays 0:
 this is not a new handshake field. A supervisor built before this
 change does not advertise it. Unknown capability names stay off.
 
-`docs/vm-supervisor-versioning.md` still lists only `heartbeat` and
-`pause`. That page should gain `netpolicy`. This file is the feature
-note until that edit lands.
+[vm-supervisor-versioning.md](vm-supervisor-versioning.md) lists
+`netpolicy` beside `heartbeat` and `pause`. `wire_minor` stays 0.
 
 ## Fail-closed when the capability is missing
 
@@ -87,14 +86,18 @@ cluster and private ranges and does not answer `*.svc.cluster.local`.
 Any other probe error is logged and the compiler still starts.
 
 `Forward` pushes each emitted snapshot. A per-pod push error is reported
-on the pod and does not stop the stream. A push error while starting or
-adopting a VM that already has a snapshot fails that start: the VM is
-stopped and the pod fails. A VM with no snapshot yet still starts; the
-gateway stays default-deny until the first snapshot arrives.
+on the pod and does not stop the stream. A push error on `Start`, when
+a snapshot is already cached, stops the VM and fails the pod. A push
+error on `Recover` stops that slot's VM inside `Recover`; the machine
+is not returned, so the pod stays on the restart settlement. A VM with
+no snapshot yet still starts; the gateway stays default-deny until the
+first snapshot arrives.
 
-Pushes happen at `StartVM`'s adopt, on recover and re-adopt, on
-reconnect after a supervisor restart, and whenever the compiler emits
-a new hash.
+Pushes happen after `StartVM`, on that start's adopt; on `Recover`
+and re-adopt, which is the agent's reconnect to a supervisor that is
+still running; and whenever the compiler emits a new hash. A
+supervisor process restart resets the generation floor, so the next
+start's generation 1 applies again.
 
 ## What the gateway does with a snapshot
 
@@ -121,9 +124,12 @@ The floor lives in the supervisor process.
 - Agent restart, same supervisor process: the compiler starts its
   counter at 1. A re-push of generation 1 with the same hash is
   `same-hash` (the policy is already in place). A re-push of generation
-  1 with a different hash is `stale` and is not applied. The compiler
-  does not learn the supervisor's floor. A pod whose inputs change
-  after that restart emits generation 2 or later, which applies.
+  1 with a different hash is rejected (`code` `netpolicy`) and the
+  floor does not move. A generation below the floor, which is what
+  generation 1 is after the supervisor has already applied a later
+  generation, is `stale` and is not applied. The compiler does not
+  learn the supervisor's floor. A pod whose inputs change after that
+  restart emits generation 2 or later, which applies.
 
 ## Tests
 
@@ -144,4 +150,7 @@ on a real guest: DHCP `100.64.0.2`, public TCP, no dial to the host's
 `:10250`, `:22`, or `:5900`, slots cannot reach each other, a ClusterIP
 dial is translated, a direct pod IP is refused, hard denies win, and
 `*.svc.cluster.local` comes from the snapshot. Leave the default at NAT
-until those pass.
+until those pass. Hardware-gate stage 3
+(`TestHW_MultiTenantNetworkIsolation`) does not attach
+`VZFileHandleNetworkDeviceAttachment` and does not score the snapshot
+checks. See [hardware-gate.md](hardware-gate.md).

@@ -1,17 +1,21 @@
 # Network policy snapshot
 
 darwin-node v1 networking is egress-only. A pod scheduled here has no
-cluster-routable address and is not a Service backend. The guest's
-Ethernet frames are terminated inside that pod's `darwin-vm-supervisor`,
-not in the `darwin-node` process. This document is the control-plane
-contract: the `NetPolicySnapshot` the node agent will push, and the
+cluster-routable address and is not a Service backend. With
+`--vm-network=userspace`, the guest's Ethernet frames are terminated
+inside that pod's `darwin-vm-supervisor`, not in the `darwin-node`
+process. This document is the control-plane
+contract: the `NetPolicySnapshot` the node agent pushes, and the
 Warning recorded when something in the cluster still treats the pod as
 an ingress target.
 
 The node agent pushes each snapshot on `ctrl.sock` when
-`--vm-network=userspace`. See [netpolicy-push.md](netpolicy-push.md).
-Compiling a snapshot and emitting the Warning do not attach a virtual
-NIC. `--vm-network=nat` does not push.
+`--vm-network=userspace`. The gateway replaces `Policy` and `Cluster`
+under one admission lock, then closes host sockets for flows the new
+snapshot disallows. See [netpolicy-push.md](netpolicy-push.md) and
+[egress-gateway.md](egress-gateway.md). Compiling a snapshot and
+emitting the Warning do not attach a virtual NIC. `--vm-network=nat`
+does not compile or push.
 
 ## Egress-only pod
 
@@ -180,6 +184,7 @@ every snapshot.
 
 | Resource | API group | Verbs |
 |---|---|---|
+| pods | (core) | get, list, watch (already required for the pod informer) |
 | services | (core) | get, list, watch (already required for service environment) |
 | endpointslices | discovery.k8s.io | get, list, watch |
 | networkpolicies | networking.k8s.io | get, list, watch |
