@@ -183,6 +183,7 @@ func applyStopPhaseLocked(rec *podRecord, grace int64) {
 }
 
 func (e *Engine) teardown(ctx context.Context, rec *podRecord, grace int64, runHooks bool) {
+	e.haltActiveDeadline(rec)
 	rec.mu.Lock()
 	if rec.cancel != nil {
 		rec.cancel()
@@ -356,6 +357,7 @@ func (e *Engine) Delete(ctx context.Context, namespace, name string, grace int64
 	// can return. The slot stays held across that wait: teardown used to
 	// release it while start was still inside Runtime.Create, and the next
 	// two pods then booted a third VM.
+	e.haltActiveDeadlineUID(uid)
 	if rec.cancel != nil {
 		rec.cancel()
 		rec.cancel = nil

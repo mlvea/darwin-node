@@ -30,6 +30,7 @@ func (p *Provider) admit(ctx context.Context, pod *corev1.Pod) error {
 		if p.rejected != nil {
 			p.rejected.forget(pod.Namespace, pod.Name)
 		}
+		p.noteActiveDeadline(ctx, pod)
 		return nil
 	}
 	if p.rejected != nil {
