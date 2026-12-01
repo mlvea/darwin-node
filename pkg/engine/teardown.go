@@ -35,6 +35,7 @@ func (e *Engine) Close() error {
 	e.closeOnce.Do(func() {
 		e.draining.Store(true)
 		e.closeErr = errors.Join(e.shutdownWarmPool(), e.stopAdoptedMachines(), e.stopPodMachines())
+		e.clearPodLifecycle()
 	})
 	return e.closeErr
 }
@@ -208,6 +209,9 @@ func (e *Engine) teardown(ctx context.Context, rec *podRecord, grace int64, runH
 		ns, name = pod.Namespace, pod.Name
 	}
 	rec.mu.Unlock()
+	// The slot is still held. Count the time up to teardown against the
+	// phase the pod was in, then the rest against teardown.
+	e.SampleFairness()
 
 	key := Key(ns, name)
 	e.hostports.Release(key)
@@ -255,6 +259,7 @@ func (e *Engine) teardown(ctx context.Context, rec *podRecord, grace int64, runH
 		_ = os.RemoveAll(warmDisk)
 	}
 	if uid != "" && !e.skewHolding(uid) {
+		e.SampleFairness()
 		e.slots.Release(uid)
 	}
 }
