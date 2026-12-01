@@ -60,6 +60,10 @@ func startPair(t *testing.T, opt func(*Server)) (*Server, *fake.Runtime, *Client
 	if opt != nil {
 		opt(s)
 	}
+	s.mu.Lock()
+	s.hideFloor = s.HideNetPolicyFloor
+	s.dropPush = s.DropPushNetPolicy
+	s.mu.Unlock()
 	left, right := socketpairConns(t)
 	done := make(chan struct{})
 	go func() {
@@ -109,13 +113,15 @@ func handshakePair(t *testing.T, conn *net.UnixConn) *Client {
 	if !ack.OK {
 		t.Fatalf("handshake: %s", ack.Err)
 	}
-	return &Client{
+	c := &Client{
 		conn:      conn,
 		raw:       conn,
 		peerMajor: hello.ProtocolMajor,
 		slot:      hello.Slot,
 		hs:        handshakeFromMessage(hello),
 	}
+	c.noteNetPolicyFloorFromHello(hello)
+	return c
 }
 
 func snapRaw(t *testing.T, gen int64, pod string) []byte {

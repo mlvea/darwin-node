@@ -93,6 +93,11 @@ and sends a snapshot on `Snapshots()` only when the sha256 changes.
 `Generation` starts at 1 for a pod and increases on each send. It is
 not part of the hash. `Forward` publishes that channel to the supervised
 runtime, which pushes each snapshot. Unchanged hashes are not sent.
+The compiler counter is per process. After an agent restart the push
+reads the supervisor's accepted generation and sends a generation above
+that floor when the hash differs, so the generation on `ctrl.sock` can
+be higher than the compiler's counter. See
+[netpolicy-push.md](netpolicy-push.md).
 
 ```json
 {

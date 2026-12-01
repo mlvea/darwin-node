@@ -24,7 +24,9 @@ must be the sha256 of the canonical body. The body does not include
 `generation` or `hash`.
 
 The reply carries `netpolicy_result`, `netpolicy_generation`, and
-`netpolicy_hash`.
+`netpolicy_hash`. The supervisor hello uses those same three fields to
+report the generation it has already accepted. That report is not a
+handshake field. `wire_minor` stays 0.
 
 | Result | Meaning |
 | --- | --- |
@@ -50,6 +52,21 @@ change does not advertise it. Unknown capability names stay off.
 
 [vm-supervisor-versioning.md](vm-supervisor-versioning.md) lists
 `netpolicy` beside `heartbeat` and `pause`. `wire_minor` stays 0.
+
+## Accepted generation on hello
+
+When the handshake advertises `netpolicy`, the hello carries the
+generation the gateway has already accepted.
+
+| `netpolicy_result` | Meaning |
+| --- | --- |
+| `none` | No snapshot has been accepted since this VM started. `netpolicy_generation` is omitted because it is 0. |
+| `floor` | `netpolicy_generation` and `netpolicy_hash` are the accepted snapshot. |
+
+The report is omitted when `netpolicy` is not advertised. A supervisor
+that advertises `netpolicy` and does not send `netpolicy_result` is not
+reporting a floor. The agent still pushes. See "Generation after a
+restart".
 
 ## Fail-closed when the capability is missing
 
@@ -86,18 +103,33 @@ cluster and private ranges and does not answer `*.svc.cluster.local`.
 Any other probe error is logged and the compiler still starts.
 
 `Forward` pushes each emitted snapshot. A per-pod push error is reported
-on the pod and does not stop the stream. A push error on `Start`, when
-a snapshot is already cached, stops the VM and fails the pod. A push
-error on `Recover` stops that slot's VM inside `Recover`; the machine
-is not returned, so the pod stays on the restart settlement. A VM with
-no snapshot yet still starts; the gateway stays default-deny until the
-first snapshot arrives.
+on the pod and does not stop the stream.
 
-Pushes happen after `StartVM`, on that start's adopt; on `Recover`
-and re-adopt, which is the agent's reconnect to a supervisor that is
-still running; and whenever the compiler emits a new hash. A
-supervisor process restart resets the generation floor, so the next
-start's generation 1 applies again.
+A cached snapshot is pushed after `StartVM`, before `Start` returns,
+and before the guest workload is dialed. The VM does not keep running
+workloads on a snapshot the supervisor has not accepted.
+
+| Push error on `Start` | What happens |
+| --- | --- |
+| Missing `netpolicy` capability | Permanent. Reason `UserspaceNetPolicyUnsupported`. No VM is created. See the section above. |
+| Supervisor rejection: invalid snapshot, validation error, generation or hash rejection, or the gateway refusing the apply | Permanent for that start. The VM is stopped, the slot is released, and the pod is `Failed` with reason `UserspaceNetPolicyRejected`. The event uses that reason. The start is not retried. |
+| Transport: the control connection dropped, EOF, a timeout, or no control connection | Transient. The VM is stopped before the error returns, so nothing is left running without an accepted snapshot. The engine retries with the VM-boot backoff (1s, doubling, capped at 30s, attempt count unbounded) until the push is accepted, the error becomes permanent, or the pod context is cancelled. |
+
+A push error on `Recover` that is not corrected stops that slot's VM
+inside `Recover`. The machine is not returned. A generation that is
+behind the supervisor's floor is corrected before `Recover` returns,
+and the VM stays up with the new snapshot. `Recover` does not use the
+VM-boot backoff; a transport error there stops the slot.
+
+A VM with no snapshot yet still starts. The gateway stays default-deny
+until the first snapshot arrives. `Forbidden` on the policy list leaves
+the compiler off, and default-deny is that policy.
+
+Pushes happen on that start's adopt; on `Recover` and re-adopt, which
+is the agent's reconnect to a supervisor that is still running; and
+whenever the compiler emits a new hash. A supervisor process restart
+resets the generation floor, so the next start's generation 1 applies
+again.
 
 ## What the gateway does with a snapshot
 
@@ -117,19 +149,40 @@ that are not in the new document.
 
 ## Generation after a restart
 
-The floor lives in the supervisor process.
+The floor lives in the supervisor process. `StopVM` and a supervisor
+process restart reset it to 0, so the next start's generation 1 applies.
 
-- Supervisor restart resets the floor to 0. The agent's re-push of
-  generation 1 applies again.
-- Agent restart, same supervisor process: the compiler starts its
-  counter at 1. A re-push of generation 1 with the same hash is
-  `same-hash` (the policy is already in place). A re-push of generation
-  1 with a different hash is rejected (`code` `netpolicy`) and the
-  floor does not move. A generation below the floor, which is what
-  generation 1 is after the supervisor has already applied a later
-  generation, is `stale` and is not applied. The compiler does not
-  learn the supervisor's floor. A pod whose inputs change after that
-  restart emits generation 2 or later, which applies.
+The compiler's counter is in memory and starts at 1 after an agent
+restart. The push does not require that counter to match the floor.
+The cached snapshot keeps the compiler's generation. The bytes on
+`ctrl.sock` may use a higher one. Generation is not part of the hash,
+so that rewrite stays valid.
+
+On `Recover` and re-adopt the new connection's hello reports the
+accepted generation when the supervisor sends `netpolicy_result`. The
+agent then pushes the cached snapshot as follows:
+
+- The hello hash matches the snapshot. The push uses the floor
+  generation. The reply is `same-hash`. The gateway is not applied
+  again and no flow is torn down.
+- The hello hash differs and the snapshot's generation is not already
+  above the floor. The push uses one past the floor. The gateway swaps
+  to that snapshot.
+- The hello hash differs and the generation is already above the floor.
+  The push is sent as the compiler numbered it.
+
+A supervisor that omits `netpolicy_result` does not tell the agent the
+floor. The agent sends the snapshot as numbered. A `stale` reply whose
+hash is not the snapshot's hash, or a rejection whose text is
+`generation reused with a different hash`, is corrected by a push above
+the generation the supervisor just reported. That correction tries at
+most four times. Any other rejection is permanent. On `Start` the VM is
+stopped and the pod is `Failed` with reason `UserspaceNetPolicyRejected`.
+On `Recover` the slot's VM is stopped and the machine is not returned.
+If the four attempts are exhausted, the push fails the same way.
+
+A later compiler generation that is still at or below the floor is
+raised the same way on the next push.
 
 ## Tests
 
@@ -138,8 +191,13 @@ generations, oversize rejection, a missing capability on a new start
 and on recover, gateway enforcement with the fake guest (VIP
 translation, direct pod IP denied, deny mode, hard denies, service
 DNS, teardown of a disallowed flow), re-push after adopt, and re-push
-after a new supervisor process. `FuzzNetPolicyMessage` fuzzes the
-decoder.
+after a new supervisor process. It also covers a supervisor rejection
+failing the pod once with reason `UserspaceNetPolicyRejected` and no
+VM left running, a dropped `push_net_policy` connection retried after
+the VM is stopped, an agent restart enforcing a changed snapshot above
+the supervisor's floor (including a supervisor that omits the hello
+floor), and a same-hash restart that does not apply the snapshot
+again. `FuzzNetPolicyMessage` fuzzes the decoder.
 
 ## Hardware-pending
 

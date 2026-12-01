@@ -89,11 +89,13 @@ func (c *Client) PushNetPolicy(ctx context.Context, raw []byte) (NetPolicyResult
 	if err != nil {
 		return NetPolicyResult{}, err
 	}
-	return NetPolicyResult{
+	out := NetPolicyResult{
 		Result:     resp.NPResult,
 		Generation: resp.NPGeneration,
 		Hash:       resp.NPHash,
-	}, nil
+	}
+	c.noteNetPolicyFloor(out.Generation, out.Hash)
+	return out, nil
 }
 
 // NetPolicyAccepts is how many push_net_policy calls this process
@@ -147,7 +149,7 @@ func (s *Server) handleNetPolicy(ctx context.Context, req message) (message, err
 		return netPolicyOK("same-hash", gen, hash), nil
 	}
 	if snap.Generation == gen && snap.Hash != hash {
-		return errMsg(codeNetPolicy, "generation reused with a different hash"), nil
+		return errMsg(codeNetPolicy, netPolicyGenerationReuse), nil
 	}
 	applier, ok := vm.(runtime.NetPolicyApplier)
 	if !ok {

@@ -38,6 +38,9 @@ func (m *machine) adoptLive(ctx context.Context, lease supervisor.Lease, pod sup
 		m.rt.trackNetPolicy(m)
 	}
 	if err := m.pushCached(ctx); err != nil {
+		// Stop while the adopt connection is still open. The push may
+		// have been on a different connection that is already gone.
+		m.ensureVMStopped()
 		if m.rt != nil {
 			m.rt.untrackNetPolicy(m)
 		}
