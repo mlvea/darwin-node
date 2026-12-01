@@ -91,7 +91,24 @@ func run(ctx context.Context, cfg dnconfig.Config, standalone bool, gate *shutdo
 	p := provider.New(cfg, eng, inv, event.Slog{})
 	metrics.Observe(func() (float64, float64) { return float64(slots.Used()), float64(len(eng.List())) })
 	image.SetPullObserver(func(d time.Duration, err error) { metrics.ObservePull(d, err) })
+	image.SetCacheObserver(metrics.ObserveCacheLookup)
 	engine.SetProbeObserver(func(kind string, d time.Duration, err error) { metrics.ObserveProbe(kind, d, err) })
+	metrics.SetFairnessScrape(eng.SampleFairness)
+	eng.SetFairnessSink(func(u engine.FairnessUpdate) {
+		metrics.SetVMSlotsAllocatable(u.Allocatable)
+		metrics.SetVMSlotInUse(0, u.SlotInUse[0])
+		metrics.SetVMSlotInUse(1, u.SlotInUse[1])
+		metrics.SetStage1Pulling(u.Stage1Pulling)
+		for _, s := range u.Occupied {
+			metrics.AddSlotOccupied(s.Namespace, s.Slot, s.Phase, s.Seconds)
+		}
+		for _, b := range u.BootToAdopt {
+			metrics.ObserveBootToAdopt(b.Mode, b.Seconds)
+		}
+		for _, result := range u.CacheLookups {
+			metrics.ObserveCacheLookup(result)
+		}
+	})
 	if !dnconfig.MetricsDisabled(cfg.MetricsAddress) {
 		stop, err := observability.ListenMetrics(cfg.MetricsAddress, metrics.Handler())
 		if err != nil {

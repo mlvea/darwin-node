@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"github.com/mlvea/darwin-node/pkg/config"
@@ -72,12 +71,9 @@ type podReason interface {
 // warning uses the policy reason. failWith still emits the usual Failed
 // warning so other failure paths keep their event.
 func (e *Engine) failImagePull(rec *podRecord, err error) {
-	reason := "Failed"
-	var pr podReason
-	if errors.As(err, &pr) {
-		if got := pr.PodReason(); got != "" {
-			reason = got
-		}
+	reason := imagePullPodReason(err)
+	if rec != nil && rec.pod != nil {
+		e.noteImagePullFailed(string(rec.pod.UID))
 	}
 	if reason != "" && reason != "Failed" {
 		e.events.Warn(context.Background(), reason, guest.SanitizeGuestText(err.Error()))
