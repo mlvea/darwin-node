@@ -14,6 +14,7 @@ import (
 
 	"github.com/mlvea/darwin-node/pkg/guest"
 	"github.com/mlvea/darwin-node/pkg/runtime"
+	"github.com/mlvea/darwin-node/pkg/supervisor/netgw"
 	"github.com/mlvea/darwin-node/pkg/types"
 )
 
@@ -51,6 +52,13 @@ type Runtime struct {
 	// trace records in-process Adopt and Workload calls. The guest-binary
 	// path does not fill it.
 	trace adoptTrace
+
+	// userspace starts the per-slot egress gateway on the NIC socketpair.
+	// usDial, when set, replaces the gateway's host dialer. Tests set it
+	// so a permitted flow does not leave the machine. Nil uses the
+	// gateway default.
+	userspace bool
+	usDial    netgw.Dialer
 }
 
 // New builds a simulator. A nil clock is the wall clock. See Options.

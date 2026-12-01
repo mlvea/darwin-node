@@ -18,6 +18,21 @@
 		-->
 		<string>--listen-address</string>
 		<string>127.0.0.1</string>
+		<!--
+			Guest NIC. nat is the default and keeps
+			VZNATNetworkDeviceAttachment. Change this one string to
+			userspace to run the per-slot egress gateway inside the
+			supervisor. That also requires vm-supervisor on and a run
+			directory; the agent then passes the same mode when it
+			spawns each slot. Do not set DARWIN_NODE_VM_NETWORK in
+			EnvironmentVariables while this argument is present: an
+			explicit flag wins, so an environment edit would not opt in.
+			This is not network-mode and not DARWIN_NODE_NETWORK_MODE.
+			Leave it at nat until the Mac Mini checks pass.
+			See docs/vm-network-opt-in.md.
+		-->
+		<string>--vm-network</string>
+		<string>nat</string>
 	</array>
 	<key>EnvironmentVariables</key>
 	<dict>
