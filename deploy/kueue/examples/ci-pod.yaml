@@ -1,0 +1,47 @@
+# Sample only. Not part of kubectl apply -k deploy/kueue.
+# 0123456789ab stands in for the first 12 hex digits of the image digest.
+# The affinity is preferred: a node without the label can still run the pod.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ci
+  namespace: team-a
+  labels:
+    kueue.x-k8s.io/queue-name: darwin-ci
+spec:
+  restartPolicy: Never
+  priorityClassName: darwin-ci-default
+  activeDeadlineSeconds: 5400
+  containers:
+    - name: macos
+      image: registry.example.com/macos:15
+      resources:
+        requests:
+          cpu: "4"
+          memory: 8Gi
+          darwin.node/vm-slot: "1"
+  tolerations:
+    - key: darwin.node/os
+      operator: Equal
+      value: macos
+      effect: NoSchedule
+    - key: darwin.node/macos
+      operator: Equal
+      value: "true"
+      effect: NoSchedule
+    - key: virtual-kubelet.io/provider
+      operator: Equal
+      value: darwin-node
+      effect: NoSchedule
+    - key: darwin.node/nat-only
+      operator: Equal
+      value: "true"
+      effect: NoSchedule
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - key: cache.darwin.node/img-0123456789ab
+                operator: Exists

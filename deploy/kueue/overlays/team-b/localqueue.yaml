@@ -1,0 +1,9 @@
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: LocalQueue
+metadata:
+  name: darwin-ci
+  namespace: team-b
+spec:
+  clusterQueue: team-b
+  fairSharing:
+    weight: "1"
