@@ -52,6 +52,7 @@ func (r *Runtime) adoptExisting(ctx context.Context, slot int, pods []supervisor
 			r.stopIfVMWithoutLease(ctx, slot)
 			return nil, nil
 		}
+		supervisor.NoteAdoptFailure(err)
 		return nil, err
 	}
 	// A mismatch already occupies this slot. A second Recover must not
@@ -60,10 +61,16 @@ func (r *Runtime) adoptExisting(ctx context.Context, slot int, pods []supervisor
 		return nil, nil
 	}
 	if err := supervisor.CheckProcessLease(lease); err != nil {
+		// A recorded host reboot is not an adopt failure. Recover
+		// deletes the lease and does not dial.
+		if !errors.Is(err, supervisor.ErrHostBootChanged) {
+			supervisor.NoteAdoptFailure(err)
+		}
 		return nil, err
 	}
 	held, err := r.considerSkew(ctx, slot, lease)
 	if err != nil {
+		supervisor.NoteAdoptFailure(err)
 		return nil, err
 	}
 	if held {
@@ -90,6 +97,7 @@ func (r *Runtime) adoptExisting(ctx context.Context, slot int, pods []supervisor
 		hostBoot:  lease.HostBootID,
 	}
 	if err := m.adoptLive(ctx, lease, presenceFor(pods, lease)); err != nil {
+		// supervisor.Adopt already counted this failure.
 		return nil, err
 	}
 	ctrl, err := r.dialSlot(ctx, slot)
@@ -101,6 +109,7 @@ func (r *Runtime) adoptExisting(ctx context.Context, slot int, pods []supervisor
 		if sess != nil {
 			_ = sess.Close()
 		}
+		supervisor.NoteAdoptFailure(err)
 		return nil, err
 	}
 	m.mu.Lock()
@@ -112,7 +121,9 @@ func (r *Runtime) adoptExisting(ctx context.Context, slot int, pods []supervisor
 	m.mu.Unlock()
 	if lost {
 		_ = ctrl.Close()
-		return nil, fmt.Errorf("supervisor lost")
+		err := fmt.Errorf("supervisor lost")
+		supervisor.NoteAdoptFailure(err)
+		return nil, err
 	}
 	r.mark(slot)
 	m.startHeartbeat()

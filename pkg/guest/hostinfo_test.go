@@ -23,19 +23,30 @@ func TestDefaultMetricsCPUAdvancesWhenBusy(t *testing.T) {
 	if _, err := defaultMetrics(); err != nil {
 		t.Fatal(err)
 	}
-	stop := time.Now().Add(300 * time.Millisecond)
+	// Host CPU counters are coarse, and a loaded runner can deschedule
+	// this goroutine for the whole wall-clock window. Keep a core busy
+	// and resample until the counter moves.
+	deadline := time.Now().Add(3 * time.Second)
 	var sink uint64
-	for time.Now().Before(stop) {
-		sink++
+	var last uint64
+	for time.Now().Before(deadline) {
+		stop := time.Now().Add(50 * time.Millisecond)
+		for time.Now().Before(stop) {
+			sink++
+		}
+		m, err := defaultMetrics()
+		if err != nil {
+			t.Fatal(err)
+		}
+		last = m.CPUNanoCores
+		if last > 0 {
+			break
+		}
 	}
 	if sink == 0 {
 		t.Fatal("busy loop did not run")
 	}
-	m, err := defaultMetrics()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if m.CPUNanoCores == 0 {
+	if last == 0 {
 		t.Fatal("cpu stayed 0 while this process was busy")
 	}
 }

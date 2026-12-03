@@ -50,6 +50,7 @@ func run(ctx context.Context, cfg dnconfig.Config, standalone bool, gate *shutdo
 		return err
 	}
 	metrics := observability.NewMetrics()
+	installHostConfigMetrics(metrics)
 	rt = observability.Meter(rt, metrics)
 	host, herr := node.ProbeHost(ctx)
 	if herr != nil && cfg.Runtime != types.RuntimeFake {
@@ -192,6 +193,7 @@ func runVK(ctx context.Context, cfg dnconfig.Config, k8s kubernetes.Interface, p
 			p.SetCredentialResolver(provider.KubeResolver{Client: k8s})
 			np := node.NewStatusProvider(p.Inventory())
 			configureNodeHealth(np, cfg)
+			startHostConfig(ctx, np, k8s, cfg)
 			if skew != nil {
 				np.SetSkewCordon(skew)
 			}

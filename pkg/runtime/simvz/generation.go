@@ -5,6 +5,8 @@ import (
 	"net"
 	"os"
 	"sync"
+
+	"github.com/mlvea/darwin-node/pkg/guest"
 )
 
 // generation is one boot of a machine (Start or Restore). Stop captures
@@ -29,6 +31,9 @@ type generation struct {
 	sock  string
 	dir   string
 	flow  *flowGroup
+	// agent is the in-process guest handler. Close stops a workload
+	// exit wait that would otherwise outlive the VM.
+	agent *guest.Handler
 }
 
 // beginBoot claims a generation and moves from -> to. The caller has
@@ -137,6 +142,9 @@ func (m *machine) cleanupGen(ctx context.Context, g *generation) {
 	if res.cancel != nil {
 		res.cancel()
 	}
+	if res.agent != nil {
+		res.agent.Close()
+	}
 	if res.ln != nil {
 		_ = res.ln.Close()
 	}
@@ -175,6 +183,7 @@ type genResources struct {
 	sock   string
 	dir    string
 	flow   *flowGroup
+	agent  *guest.Handler
 }
 
 // detach drops g from the machine when it is still current and clears
@@ -194,6 +203,7 @@ func (m *machine) detach(g *generation) genResources {
 		sock:   g.sock,
 		dir:    g.dir,
 		flow:   g.flow,
+		agent:  g.agent,
 	}
 	if m.gen != g {
 		return res

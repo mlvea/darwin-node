@@ -64,8 +64,18 @@ type Session struct {
 
 // Adopt dials the supervisor, checks the boot lease, and attaches a new
 // guest connection. The returned guest fd is the one AttachChannels just
-// received. It is never a descriptor Adopt was given.
+// received. It is never a descriptor Adopt was given. A failure is
+// counted for darwin_node_supervisor_adopt_failures_total when a hook
+// is installed.
 func Adopt(ctx context.Context, req AdoptRequest) (*Session, error) {
+	sess, err := adopt(ctx, req)
+	if err != nil {
+		NoteAdoptFailure(err)
+	}
+	return sess, err
+}
+
+func adopt(ctx context.Context, req AdoptRequest) (*Session, error) {
 	// Reject a reused pid before dialing. An empty host boot id fails
 	// here, so a stale lease cannot be trusted and is not signalled.
 	if err := CheckProcessLease(req.Lease); err != nil {

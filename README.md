@@ -874,6 +874,7 @@ Which file a new concern belongs in is [docs/code-layout.md](docs/code-layout.md
 | [docs/console.md](docs/console.md) | Serial console |
 | [docs/gpu.md](docs/gpu.md) | Shared Metal |
 | [docs/security.md](docs/security.md) | Threat model, fail-closed defaults |
+| [docs/host-config-fingerprint.md](docs/host-config-fingerprint.md) | Canonical host-config hash, drift condition, canary gate |
 | [docs/limitations.md](docs/limitations.md) | What this is not |
 | [docs/testing.md](docs/testing.md) | Unit, fake runtime, hardware e2e |
 | [docs/kubelet-conformance.md](docs/kubelet-conformance.md) | SimVZ kubelet pod-lifecycle cases (`pkg/kubeletconformance`) |
