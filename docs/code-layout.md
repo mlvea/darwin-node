@@ -60,6 +60,7 @@ TLS and the kubelet client CA already have their own files (`tls.go`,
 | `console` command | `console_cmd.go` |
 | `debug-dump` command | `debug_cmd.go` |
 | `--vm-network` | `vmnetwork.go` |
+| `--rollout-ring`, `--host-config-interval` | `rollout.go` |
 
 Flags are registered in `buildCommand` in `main.go`. Add a new flag area as
 a function in a new file and call it from `buildCommand`. Kubelet auth and

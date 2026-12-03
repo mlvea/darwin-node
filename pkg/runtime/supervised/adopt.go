@@ -45,6 +45,9 @@ func (m *machine) adoptLive(ctx context.Context, lease supervisor.Lease, pod sup
 		m.mu.Lock()
 		m.sess = nil
 		m.mu.Unlock()
+		// Adopt already returned nil, so this recover failure has not
+		// been counted yet.
+		supervisor.NoteAdoptFailure(err)
 		return err
 	}
 	return nil
