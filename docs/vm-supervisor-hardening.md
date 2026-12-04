@@ -71,12 +71,12 @@ covered by Linux or SimVZ tests.
    node-agent with `lsof -p <agent-pid> | wc -l` before and after.
    The count stays flat. It must not grow by about 500.
 
-2. App Nap. `launchctl print gui/$(id -u)/io.darwin-node.node` shows
+2. App Nap. `launchctl print system/io.darwin-node.node` shows
    `processType = Interactive`. While a guest is running, the VM host
    process is not App-Napped.
 
 3. Agent restart. Start a VM under the node agent, note the supervisor
    pid (`pgrep -f 'darwin-node --role=supervisor'`), then
-   `launchctl kickstart -k gui/$(id -u)/io.darwin-node.node`.
+   `launchctl kickstart -k system/io.darwin-node.node`.
    The same supervisor pid is still alive and
    `<run dir>/slot-N.sock` still accepts a connection.

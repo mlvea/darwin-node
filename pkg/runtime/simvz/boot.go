@@ -3,9 +3,12 @@ package simvz
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/mlvea/darwin-node/internal/safepath"
 )
 
 func (m *machine) boot(ctx context.Context) error {
@@ -49,13 +52,22 @@ func (m *machine) cloneDisk(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if m.rt.workDir != "" {
+		work, err := os.Lstat(m.rt.workDir)
+		if err != nil {
+			return err
+		}
+		if work.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%s: refusing to follow a symlink", m.rt.workDir)
+		}
+	}
 	dir, err := os.MkdirTemp(m.rt.workDir, "simvz-vm-")
 	if err != nil {
 		return err
 	}
 	dst := filepath.Join(dir, "disk.img")
 	if err := copyDisk(m.spec.DiskPath, dst); err != nil {
-		_ = os.RemoveAll(dir)
+		_ = safepath.RemoveAll(dir)
 		return err
 	}
 	m.mu.Lock()
@@ -68,14 +80,14 @@ func (m *machine) cloneDisk(ctx context.Context) error {
 
 func copyDisk(src, dst string) error {
 	if src == "" {
-		return os.WriteFile(dst, bytes.Repeat([]byte{0x51}, 4096), 0o600)
+		return safepath.WriteFile(dst, bytes.Repeat([]byte{0x51}, 4096), 0o600)
 	}
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = in.Close() }()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	out, err := safepath.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}

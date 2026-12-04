@@ -23,11 +23,17 @@ One signed binary, two roles:
   control socket. It does not pull images, watch Kubernetes, or serve
   :10250.
 
-There are two fixed slots. Production runs them as LaunchAgents
-`io.darwin-node.slot-0` and `io.darwin-node.slot-1` in the `gui/<uid>`
-domain, with `KeepAlive` `{SuccessfulExit=false}`. A clean VM stop exits
-0 and launchd does not restart it. Development can spawn the same binary
-with `Setsid` and no `Pdeathsig`.
+There are two fixed slots. Development can spawn the same binary with
+`Setsid` and no `Pdeathsig`.
+
+The original production shape was two LaunchAgents,
+`io.darwin-node.slot-0` and `io.darwin-node.slot-1`, in the `gui/<uid>`
+domain. That part is superseded. Supervisors run as `_darwinnode`, the
+same uid as the system LaunchDaemon, in the `user/<uid>` domain when
+launchd spawn is on. A GUI session is not used. See
+[privilege-model.md](../privilege-model.md). The transient job has
+`KeepAlive` false and no `RunAtLoad`. The historical persistent plists
+are not installed.
 
 The control protocol is versioned. The handshake carries protocol major,
 protocol minor, and binary version. The agent refuses an unknown major

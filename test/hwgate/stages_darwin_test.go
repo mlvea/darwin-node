@@ -27,6 +27,18 @@ func TestHW_Stage0(t *testing.T) {
 	}
 }
 
+// TestHW_Stage0B is the unprivileged-daemon gate. It cannot run in CI.
+// The four subtests and the decision rule are the contract an operator
+// scores on a Mac Mini with no console user logged in.
+func TestHW_Stage0B(t *testing.T) {
+	hardwarePending(t, "0b", "unprivileged daemon, SEP keybag and symlink confinement: "+
+		"(1) no console user: agent, supervisor, and com.apple.Virtualization.VirtualMachine UID != 0, guest cold-boots to Running and vsock Adopt < 45s, zero -25308 / errSecInteractionNotAllowed / AKSError -536870174 in log show; "+
+		"(2) headless saveMachineStateTo + restoreMachineStateFrom as _darwinnode, vsock ping < 3s, cross-UID restore fails; "+
+		"(3) guest egress to a LAN IP through the userspace netstack with no nehelper Local Network denials; "+
+		"(4) planted relative and absolute symlinks in pod volume and workspace dirs are rejected on re-materialisation and teardown and canary files stay unchanged. "+
+		"Decision: if 1 and 2 pass, option (b) is final; if 2 fails with AKSError -536870174 only when the console is logged out, record the trace and evaluate GUI-bootstrapped supervisors as a fallback")
+}
+
 func TestHW_Stage1(t *testing.T) {
 	hardwarePending(t, "1", fmt.Sprintf("%d sequential cold boots, clonefile p50<=%s p95<=%s max<=%s, Start->Running p95<=%s, Adopt+Ready p50<=%s p95<=%s hard %s, stop p95<=%s max<=%s",
 		Stage1ColdBoots, Stage1ClonefileP50, Stage1ClonefileP95, Stage1ClonefileMax, Stage1StartRunningP95, Stage1ColdBootP50, Stage1ColdBootP95, Stage1ColdBootHard, Stage1StopP95, Stage1StopMax))

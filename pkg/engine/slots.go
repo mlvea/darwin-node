@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/mlvea/darwin-node/internal/safepath"
 	"github.com/mlvea/darwin-node/pkg/capacity"
 	"github.com/mlvea/darwin-node/pkg/event"
 	"github.com/mlvea/darwin-node/pkg/image"
@@ -162,7 +163,7 @@ func (e *Engine) rotateWarmToken(entry *warmEntry) (string, error) {
 
 func writeTokenFile(path, token string) error {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := safepath.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(dir, ".agent-token-*")

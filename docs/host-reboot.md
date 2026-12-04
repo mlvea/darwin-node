@@ -80,13 +80,16 @@ Per-VM supervisor jobs that the agent submits with
 `/var/run/darwin-node/io.darwin-node.slot-N.plist` (mode 0600).
 `KeepAlive` is false. There is no `RunAtLoad` key. `/var/run` is wiped
 on reboot, so launchd does not reload them. The directory must exist,
-mode 0700, owned by the GUI user. launchd does not create it.
+mode 0700, owned by `_darwinnode`. `io.darwin-node.host-init` creates it
+at boot and exits. The transient job is bootstrapped in `user/<uid>`,
+the same uid as the agent, not in a GUI session.
 
 On startup the supervised runtime deletes installed copies of
 `io.darwin-node.slot-0.plist` and `io.darwin-node.slot-1.plist` from
 `~/Library/LaunchAgents`, `/Library/LaunchAgents`, and
 `/Library/LaunchDaemons`, and bootouts those labels in the GUI domain
-(`gui/$UID/io.darwin-node.slot-N`) and the system domain. Those two
+(`gui/$UID/io.darwin-node.slot-N`, a leftover from older installs), the
+`user/<uid>` domain, and the system domain. Those two
 filenames are the only ones `SweepStaleSlotJobs` removes. The sweep
 runs inside `supervised.New`, which `runtimeFor` calls only when
 `--vm-supervisor=on`. A start that leaves the flag off does not delete
@@ -163,8 +166,8 @@ gone. Persistent slot plists stay until a process with
      with the flag on. The counts are what
      `TestHostRebootFailsNeverPodsWithoutDial` asserts. They are not
      printed by a command.
-   - `launchctl print gui/$UID/io.darwin-node.slot-0` and
-     `launchctl print gui/$UID/io.darwin-node.slot-1` do not find those
+   - `launchctl print user/$UID/io.darwin-node.slot-0` and
+     `launchctl print user/$UID/io.darwin-node.slot-1` do not find those
      jobs. The sweep also bootouts `system/io.darwin-node.slot-0` and
      `system/io.darwin-node.slot-1`.
    - `io.darwin-node.slot-0.plist` and `io.darwin-node.slot-1.plist`

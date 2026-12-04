@@ -39,7 +39,8 @@ the signed node, or `DARWIN_NODE_SUPERVISOR_BIN` has to point at one.
 the repo root.
 
 ```
-./scripts/hw-gate.sh                              # stage 0, then stop at stage 1
+./scripts/hw-gate.sh                              # stage 0, then stop at stage 0B
+./scripts/hw-gate.sh --stage 0b
 ./scripts/hw-gate.sh --stage 1
 ./scripts/hw-gate.sh --stage all --trace /tmp/hw-gate.jsonl
 ```
@@ -83,6 +84,39 @@ Socket paths scored are `<run>/slot-0.sock`, `<run>/slot-1.sock`, and
 `~/Library/Application Support/io.darwin-node.node/run`. 96 bytes is
 stricter than the macOS `sockaddr_un` limit. A long home directory fails
 the check on purpose.
+
+## Stage 0B — unprivileged daemon, SEP keybag and symlink confinement
+
+Hardware-pending. This stage does not run in CI. `TestHW_Stage0B` skips
+unless `DARWIN_NODE_HW_GATE_EXECUTE=1`, and with that variable set it
+fails instead of passing, because the checks need a Mac Mini, a signed
+binary, and a macOS guest. Run it with no console user logged in.
+
+The service account is `_darwinnode` (see
+[privilege-model.md](privilege-model.md)). Score each subtest pass or
+fail:
+
+1. Agent, supervisor, and `com.apple.Virtualization.VirtualMachine` run
+   with UID other than 0. A macOS guest cold-boots to Running and
+   completes the vsock Adopt handshake in under 45 seconds. `log show`
+   for the Virtualization process contains zero occurrences of
+   `-25308`, `errSecInteractionNotAllowed`, and
+   `AKSError -536870174`.
+2. Headless `saveMachineStateTo` and `restoreMachineStateFrom` as
+   `_darwinnode` succeed. The restored VM answers a vsock ping in under
+   3 seconds. A restore attempted as a different UID fails.
+3. Guest egress to a LAN IP through the userspace netstack succeeds.
+   `nehelper` records no Local Network denials.
+4. Relative and absolute symlinks planted in pod volume and workspace
+   directories are rejected during volume re-materialisation and
+   teardown. Canary files outside those directories stay unchanged.
+
+Decision rule: if subtests 1 and 2 pass, option (b) (system-domain
+LaunchDaemon as `_darwinnode`, plus the one-shot root host-init job) is
+final. If subtest 2 fails with `AKSError -536870174` only when the
+console is logged out, record the trace and evaluate GUI-bootstrapped
+supervisors as a fallback. A GUI-session LaunchAgent is not the
+default.
 
 ## Stage 1 — single-VM smoke
 

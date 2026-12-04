@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/mlvea/darwin-node/internal/clonefile"
+	"github.com/mlvea/darwin-node/internal/safepath"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 )
@@ -81,9 +82,9 @@ func findDeltaLayerLimited(nodes []ocispec.Descriptor, maxDeclared int64) (info 
 // gave up, and the pod would keep its VM slot the whole time.
 func (m *Manager) pullDeltaArtifact(ctx context.Context, ref, destDir string, info *deltaLayerInfo, creds RegistryCreds, stack map[string]struct{}, manifestDigest string) (LocalImage, error) {
 	fail := func(err error) (LocalImage, error) {
-		_ = os.RemoveAll(destDir)
-		_ = os.RemoveAll(destDir + ".applied")
-		_ = os.RemoveAll(destDir + ".deltastage")
+		_ = safepath.RemoveAll(destDir)
+		_ = safepath.RemoveAll(destDir + ".applied")
+		_ = safepath.RemoveAll(destDir + ".deltastage")
 		return LocalImage{}, err
 	}
 
@@ -137,9 +138,9 @@ func (m *Manager) pullDeltaArtifact(ctx context.Context, ref, destDir string, in
 	}
 
 	stage := destDir + ".deltastage"
-	defer os.RemoveAll(stage)
-	_ = os.RemoveAll(stage)
-	if err := os.MkdirAll(stage, 0o700); err != nil {
+	defer safepath.RemoveAll(stage)
+	_ = safepath.RemoveAll(stage)
+	if err := safepath.MkdirAll(stage, 0o700); err != nil {
 		return fail(err)
 	}
 	if err := clonefile.File(patchPath, filepath.Join(stage, "disk.img.patch")); err != nil {
@@ -163,7 +164,7 @@ func (m *Manager) pullDeltaArtifact(ctx context.Context, ref, destDir string, in
 	}
 
 	appliedDir := destDir + ".applied"
-	_ = os.RemoveAll(appliedDir)
+	_ = safepath.RemoveAll(appliedDir)
 	if err := applyDelta(ctx, baseImg.Dir, stage, appliedDir, m.limits()); err != nil {
 		return fail(fmt.Errorf("apply %s: %w", info.baseRef, err))
 	}
@@ -172,7 +173,7 @@ func (m *Manager) pullDeltaArtifact(ctx context.Context, ref, destDir string, in
 	if err := copyFile(filepath.Join(destDir, "config.json"), filepath.Join(appliedDir, "config.json")); err != nil {
 		return fail(err)
 	}
-	if err := os.RemoveAll(destDir); err != nil {
+	if err := safepath.RemoveAll(destDir); err != nil {
 		return fail(err)
 	}
 	if err := os.Rename(appliedDir, destDir); err != nil {

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>io.darwin-node.host-init</string>
+	<!--
+		One-shot root job. It loads the pf anchor when NAT mode is
+		configured, applies the documented sysctl and pmset tunables,
+		creates the service directories, and exits. KeepAlive is false
+		so it is not a long-lived root helper and it opens no IPC socket.
+		The node agent is io.darwin-node.node and runs as _darwinnode.
+	-->
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/libexec/darwin-node-host-init</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>DARWIN_NODE_NETWORK_MODE</key>
+		<string>nat</string>
+		<key>DARWIN_NODE_PF_ANCHOR</key>
+		<string>/etc/pf.anchors/darwin-node</string>
+	</dict>
+	<key>UserName</key>
+	<string>root</string>
+	<key>GroupName</key>
+	<string>wheel</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<false/>
+</dict>
+</plist>

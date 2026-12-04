@@ -26,22 +26,33 @@ agent uses in-process, then serves five calls on a Unix socket.
 
 ## How a VM is launched
 
-Production uses two LaunchAgents in the `gui/<uid>` domain:
+Production does not use a GUI-session LaunchAgent. The node agent is the
+system LaunchDaemon `io.darwin-node.node`, `UserName` `_darwinnode`.
+Supervisors run as that same uid, because `.vzvmsave` state is
+hardware-encrypted per user. The account, the one-shot root host-init
+job, and the upgrade from a root daemon are in
+[privilege-model.md](privilege-model.md).
 
-- `io.darwin-node.slot-0`
-- `io.darwin-node.slot-1`
+`--vm-supervisor-spawn=launchd` writes a transient job under
+`/var/run/darwin-node` and bootstraps it in the `user/<uid>` domain
+(`launchctl bootstrap user/<uid>` and `launchctl kickstart
+user/<uid>/io.darwin-node.slot-N`). It does not set `UserName` on that
+plist: the user domain already is `_darwinnode`. `KeepAlive` is false
+and there is no `RunAtLoad`, so a reboot does not start a VM-less
+process. A leftover job in `gui/<uid>` is booted out; new jobs are not
+loaded there.
 
-Examples live in `deploy/launchd/`. Each one listens on
-`<run dir>/slot-N.sock`. `KeepAlive` is `{SuccessfulExit=false}`: launchd
-restarts a supervisor that crashes, and does not restart one that exits
-0 after its VM stops. The next pod needs `launchctl kickstart
-gui/$UID/io.darwin-node.slot-N`, or `--vm-supervisor-spawn=subprocess`.
+The checked-in `deploy/launchd/io.darwin-node.slot-0.plist` and
+`slot-1.plist` are the historical persistent form. Do not install them.
 
-The run directory is mode 0700 and owned by the service user. The agent
-default is `~/Library/Application Support/io.darwin-node.node/run`. The
-plist example uses `/var/lib/darwin-node/run`, which the GUI user must
-create before the first boot. launchd does not create it, and the plist
-does not use a `Sockets` key. The process binds the socket itself.
+The default spawn is still `--vm-supervisor-spawn=subprocess`. That
+child inherits the agent's uid and session via `Setsid`.
+
+The run directory is mode 0700 and owned by `_darwinnode`. The agent
+default for a dev checkout is `~/Library/Application Support/io.darwin-node.node/run`.
+The service-account path is `/var/lib/darwin-node/run`. host-init creates
+`/var/lib/darwin-node` before the agent starts. The plist does not use a
+`Sockets` key. The process binds the socket itself.
 
 The socket path has to fit in `sockaddr_un.sun_path`: 103 bytes on macOS
 and 107 on Linux, not counting the trailing NUL. A home under
@@ -302,9 +313,10 @@ not been run on Apple hardware in this change:
 - `Pause` plus `SaveMachineStateToPath`. The save API is macOS 14. On
   macOS 13 the framework returns an error. The minimum system stays
   macOS 13.
-- LaunchAgents in `gui/<uid>`, `launchctl kickstart`, and the single
-  codesign of the binary. The plist text is checked in CI. launchd
-  itself is not.
+- `launchctl bootstrap` / `kickstart` in the `user/<uid>` domain, and
+  the single codesign of the binary. The plist text is checked in CI.
+  launchd itself is not. A GUI-session LaunchAgent is not the production
+  path.
 
 ## Still open
 

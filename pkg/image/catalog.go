@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/mlvea/darwin-node/internal/safepath"
 )
 
 // RefFile is the image reference written next to a committed pull.
@@ -59,7 +61,7 @@ func writeImageRef(dir, ref string) error {
 	if ref == "" {
 		return nil
 	}
-	return os.WriteFile(filepath.Join(dir, RefFile), []byte(ref+"\n"), 0o600)
+	return safepath.WriteFile(filepath.Join(dir, RefFile), []byte(ref+"\n"), 0o600)
 }
 
 func readImageRef(dir string) string {

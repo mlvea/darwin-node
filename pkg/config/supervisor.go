@@ -25,7 +25,8 @@ const (
 
 	// SpawnSubprocess is the dev launch path (new session, no launchd).
 	SpawnSubprocess = "subprocess"
-	// SpawnLaunchd kickstarts the slot's LaunchAgent.
+	// SpawnLaunchd bootstraps the slot in the user/<uid> domain, the
+	// same uid as the agent. It does not use a GUI-session LaunchAgent.
 	SpawnLaunchd = "launchd"
 )
 

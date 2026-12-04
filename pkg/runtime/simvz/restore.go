@@ -3,6 +3,8 @@ package simvz
 import (
 	"encoding/json"
 	"os"
+
+	"github.com/mlvea/darwin-node/internal/safepath"
 )
 
 // saveDescriptor is the JSON body of a simulated save file. Restore
@@ -46,7 +48,7 @@ func (m *machine) writeSnapshot(path string) error {
 		return err
 	}
 	body = append(body, '\n')
-	return os.WriteFile(path, body, 0o600)
+	return safepath.WriteFile(path, body, 0o600)
 }
 
 func readSnapshot(path string) (saveDescriptor, error) {

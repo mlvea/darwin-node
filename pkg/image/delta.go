@@ -29,6 +29,7 @@ import (
 
 	"github.com/mlvea/darwin-node/internal/clonefile"
 	"github.com/mlvea/darwin-node/internal/digest"
+	"github.com/mlvea/darwin-node/internal/safepath"
 )
 
 const (
@@ -64,7 +65,7 @@ func WriteDeltaManifest(dir string, man DeltaManifest) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "delta.json"), b, 0o644)
+	return safepath.WriteFile(filepath.Join(dir, "delta.json"), b, 0o644)
 }
 
 // ReadDeltaManifest loads dir/delta.json.
@@ -106,7 +107,7 @@ func CreatePatch(basePath, targetPath, outDir, name string) (PatchRef, error) {
 	if err != nil {
 		return PatchRef{}, err
 	}
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
+	if err := safepath.MkdirAll(outDir, 0o755); err != nil {
 		return PatchRef{}, err
 	}
 	patchPath := filepath.Join(outDir, name+".patch")
@@ -159,7 +160,7 @@ func writePatchFile(basePath, targetPath string, baseSize, targetSize int64, out
 	}
 	defer targetF.Close()
 
-	out, err := os.OpenFile(outPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	out, err := safepath.OpenFile(outPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -240,8 +241,8 @@ func applyDelta(ctx context.Context, baseDir, deltaDir, destDir string, lim byte
 	}
 
 	tmpDir := destDir + ".delta-tmp"
-	_ = os.RemoveAll(tmpDir)
-	defer func() { _ = os.RemoveAll(tmpDir) }()
+	_ = safepath.RemoveAll(tmpDir)
+	defer func() { _ = safepath.RemoveAll(tmpDir) }()
 	if err := clonefile.Dir(baseDir, tmpDir); err != nil {
 		return fmt.Errorf("clone base: %w", err)
 	}
@@ -293,7 +294,7 @@ func applyOne(ctx context.Context, src, dst, patchPath string, p PatchRef, lim b
 	}
 	defer patch.Close()
 
-	f, err := os.OpenFile(dst, os.O_RDWR, 0o644)
+	f, err := safepath.OpenFile(dst, os.O_RDWR, 0o644)
 	if err != nil {
 		return err
 	}

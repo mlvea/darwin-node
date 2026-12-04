@@ -9,9 +9,11 @@
 #   ./scripts/hw-gate.sh --stage 0
 #   ./scripts/hw-gate.sh --stage all --trace "$PWD/.cache/hw-gate/trace.jsonl"
 #
-# --stage 0 can exit 0. The default stage is all: stage 0, then 1, 2, 3,
-# 4a, 4b. Stages 1-4 are skeletons until a real guest exists. They skip,
-# and the script exits 2 so a green log cannot be read as a full pass.
+# --stage 0 can exit 0. The default stage is all: stage 0, then 0b, then
+# 1, 2, 3, 4a, 4b. Stage 0B and stages 1-4 are skeletons until a real
+# guest exists. They skip, and the script exits 2 so a green log cannot
+# be read as a full pass. `all` stops at stage 0B while that stage is
+# hardware-pending, after stage 0 has passed.
 # DARWIN_NODE_HW_GATE_EXECUTE=1 makes those skeletons fail instead of skip.
 #
 # Stage 3 also runs TestHW_MultiTenantNetworkIsolation before the
@@ -28,7 +30,7 @@ STAGE="all"
 TRACE="${DARWIN_NODE_HW_GATE_TRACE:-$ROOT/.cache/hw-gate/trace.jsonl}"
 
 usage() {
-  echo "usage: $0 [--stage 0|1|2|3|4a|4b|all] [--trace PATH]" >&2
+  echo "usage: $0 [--stage 0|0b|1|2|3|4a|4b|all] [--trace PATH]" >&2
 }
 
 while [[ $# -gt 0 ]]; do
@@ -113,6 +115,27 @@ run_stage() {
 }
 
 stage0() { run_stage 0 '^TestHW_Stage0$' 2m; }
+
+# Stage 0B — unprivileged daemon, SEP keybag and symlink confinement.
+# Hardware-pending. Cannot run in CI. Subtests, each pass/fail:
+#   (1) With no console user logged in, the agent, the supervisor, and
+#       com.apple.Virtualization.VirtualMachine run with UID != 0. A
+#       macOS guest cold-boots to Running and completes the vsock Adopt
+#       handshake in < 45s. log show for the VZ process has zero
+#       occurrences of -25308, errSecInteractionNotAllowed, and
+#       AKSError -536870174.
+#   (2) Headless saveMachineStateTo and restoreMachineStateFrom as
+#       _darwinnode succeeds, and the restored VM answers a vsock ping
+#       in < 3s. A cross-UID restore attempt fails.
+#   (3) Guest egress to a LAN IP through the userspace netstack succeeds
+#       with no nehelper Local Network denials.
+#   (4) Planted relative and absolute symlinks in pod volume and
+#       workspace directories are rejected during volume
+#       re-materialisation and teardown, and canary files stay unchanged.
+# Decision: if (1) and (2) pass, option (b) is final. If (2) fails with
+# AKSError -536870174 only when the console is logged out, record the
+# trace and evaluate GUI-bootstrapped supervisors as a fallback.
+stage0b() { run_stage 0b '^TestHW_Stage0B$' 5m; }
 stage1() { run_stage 1 '^(TestHW_Stage1|TestHW_ClonefileUnderDualSlotIO)$' 15m; }
 stage2() { run_stage 2 '^(TestHW_Stage2|TestHW_VZContractWithRaceDetector)$' 30m -race; }
 stage3() {
@@ -130,6 +153,7 @@ stage4b() { run_stage 4b '^TestHW_Stage4B$' 25h; }
 
 case "$STAGE" in
   0|stage0) stage0 ;;
+  0b|0B|stage0b) stage0b ;;
   1|stage1) stage1 ;;
   2|stage2) stage2 ;;
   3|stage3) stage3 ;;
@@ -137,6 +161,7 @@ case "$STAGE" in
   4b|4B|stage4b) stage4b ;;
   all)
     stage0
+    stage0b
     stage1
     stage2
     stage3

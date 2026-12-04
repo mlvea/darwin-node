@@ -2,9 +2,9 @@ package image
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/mlvea/darwin-node/internal/digest"
+	"github.com/mlvea/darwin-node/internal/safepath"
 
 	ocidigest "github.com/opencontainers/go-digest"
 )
@@ -54,5 +54,5 @@ func (o Overlay) Remove() error {
 	if o.Dir == "" {
 		return nil
 	}
-	return os.RemoveAll(o.Dir)
+	return safepath.RemoveAll(o.Dir)
 }

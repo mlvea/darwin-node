@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
+
+	"github.com/mlvea/darwin-node/internal/safepath"
 )
 
 // HostBoot is the host generation recorded when a workload starts.
@@ -102,7 +104,7 @@ func WriteStartedLedger(podDir string, led StartedLedger) error {
 	if podDir == "" {
 		return fmt.Errorf("pod dir is empty")
 	}
-	if err := os.MkdirAll(podDir, 0o700); err != nil {
+	if err := safepath.MkdirAll(podDir, 0o700); err != nil {
 		return err
 	}
 	body, err := json.MarshalIndent(led, "", "  ")

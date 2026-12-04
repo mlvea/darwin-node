@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/mlvea/darwin-node/internal/safepath"
 )
 
 const (
@@ -70,10 +72,10 @@ func OpenSerialLog(cfg SerialLogConfig) (*SerialLog, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Dir(cfg.Path), 0o700); err != nil {
+	if err := safepath.MkdirAll(filepath.Dir(cfg.Path), 0o700); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(cfg.Path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := safepath.OpenAppend(cfg.Path, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +135,7 @@ func (s *SerialLog) rotateLocked() error {
 	if err := os.Chmod(backup, 0o600); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(s.cfg.Path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	f, err := safepath.OpenFile(s.cfg.Path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}

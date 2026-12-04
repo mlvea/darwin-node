@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/mlvea/darwin-node/internal/safepath"
 )
 
 // PackDir writes a Darwin-Node config.json next to disk.img/aux.img.
@@ -33,5 +35,5 @@ func PackDir(dir string, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "config.json"), raw, 0o644)
+	return safepath.WriteFile(filepath.Join(dir, "config.json"), raw, 0o644)
 }

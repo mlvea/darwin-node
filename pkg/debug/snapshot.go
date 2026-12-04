@@ -5,10 +5,10 @@ import (
 	"embed"
 	"encoding/json"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"time"
 
+	"github.com/mlvea/darwin-node/internal/safepath"
 	"github.com/mlvea/darwin-node/pkg/config"
 	"github.com/mlvea/darwin-node/pkg/engine"
 	"github.com/mlvea/darwin-node/pkg/node"
@@ -105,7 +105,7 @@ func Capture(cfg config.Config, inv node.Inventory, eng *engine.Engine) Snapshot
 func (s Snapshot) Write(path string) error {
 	dir := filepath.Dir(path)
 	if dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := safepath.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
 	}
@@ -113,7 +113,7 @@ func (s Snapshot) Write(path string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(path, raw, 0o644); err != nil {
+	if err := safepath.WriteFile(path, raw, 0o644); err != nil {
 		return err
 	}
 	jsPath := filepath.Join(dir, "snapshot.js")
@@ -121,7 +121,7 @@ func (s Snapshot) Write(path string) error {
 		jsPath = "snapshot.js"
 	}
 	js := "window.DARWIN_NODE_SNAPSHOT = " + string(raw) + ";\n"
-	if err := os.WriteFile(jsPath, []byte(js), 0o644); err != nil {
+	if err := safepath.WriteFile(jsPath, []byte(js), 0o644); err != nil {
 		return err
 	}
 	return writePageAssets(dir)
@@ -142,6 +142,6 @@ func writePageAssets(dir string) error {
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(filepath.Join(dir, filepath.Base(path)), b, 0o644)
+		return safepath.WriteFile(filepath.Join(dir, filepath.Base(path)), b, 0o644)
 	})
 }

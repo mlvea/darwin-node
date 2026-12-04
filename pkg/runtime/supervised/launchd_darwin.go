@@ -12,7 +12,9 @@ import (
 func bootoutStaleSlots() {
 	for slot := 0; slot <= 1; slot++ {
 		label := fmt.Sprintf("io.darwin-node.slot-%d", slot)
+		// A previous install may still have the slot in the GUI domain.
 		_ = launchctl("bootout", fmt.Sprintf("gui/%d/%s", os.Getuid(), label))
+		_ = launchctl("bootout", supervisorLaunchdTarget(os.Getuid(), label))
 		_ = launchctl("bootout", "system/"+label)
 	}
 }
@@ -21,7 +23,7 @@ func bootstrapSlot(slot int, plistPath string) error {
 	if plistPath == "" {
 		return fmt.Errorf("supervisor slot %d plist is empty", slot)
 	}
-	return launchctl("bootstrap", fmt.Sprintf("gui/%d", os.Getuid()), plistPath)
+	return launchctl("bootstrap", supervisorLaunchdDomain(os.Getuid()), plistPath)
 }
 
 func launchctl(args ...string) error {
