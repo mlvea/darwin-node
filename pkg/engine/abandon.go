@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mlvea/darwin-node/internal/safepath"
 	"github.com/mlvea/darwin-node/pkg/capacity"
 )
 
@@ -216,7 +217,7 @@ func writeAbandonedBoots(cacheDir string, boots []abandonedBoot) error {
 	if cacheDir == "" {
 		return errors.New("abandoned boot record: cache dir is empty")
 	}
-	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+	if err := safepath.MkdirAll(cacheDir, 0o700); err != nil {
 		return err
 	}
 	sort.Slice(boots, func(i, j int) bool { return boots[i].ID < boots[j].ID })
@@ -230,7 +231,7 @@ func writeAbandonedBoots(cacheDir string, boots []abandonedBoot) error {
 	// mid-write would leave neither the old record nor a parseable new one.
 	final := filepath.Join(cacheDir, abandonedBootsFile)
 	tmp := final + ".tmp"
-	if err := os.WriteFile(tmp, body, 0o600); err != nil {
+	if err := safepath.WriteFile(tmp, body, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, final)
@@ -272,7 +273,7 @@ func consumeAbandonedBoots(cacheDir string, slots *capacity.Slots) error {
 			continue
 		}
 		dir := filepath.Join(cacheDir, "pods", b.ID)
-		if err := os.RemoveAll(dir); err != nil {
+		if err := safepath.RemoveAll(dir); err != nil {
 			return err
 		}
 		slog.Info("reclaimed abandoned boot", "id", b.ID, "kind", b.Kind, "ref", b.Ref)

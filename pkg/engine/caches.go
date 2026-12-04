@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/mlvea/darwin-node/internal/clonefile"
+	"github.com/mlvea/darwin-node/internal/safepath"
 	"github.com/mlvea/darwin-node/pkg/event"
 	"github.com/mlvea/darwin-node/pkg/types"
 	"github.com/mlvea/darwin-node/pkg/volume"
@@ -231,7 +232,7 @@ func (e *Engine) prepareCaches(pod *corev1.Pod) ([]types.Share, []volume.Placeme
 		if err := recoverCacheStore(store); err != nil {
 			return nil, nil, fmt.Errorf("cache %q recover: %w", c.Name, err)
 		}
-		if err := os.RemoveAll(hostDir); err != nil {
+		if err := safepath.RemoveAll(hostDir); err != nil {
 			return nil, nil, fmt.Errorf("cache %q: %w", c.Name, err)
 		}
 		if _, err := os.Stat(store); err == nil {
@@ -239,7 +240,7 @@ func (e *Engine) prepareCaches(pod *corev1.Pod) ([]types.Share, []volume.Placeme
 				return nil, nil, fmt.Errorf("cache %q restore: %w", c.Name, err)
 			}
 			e.events.Normal(context.Background(), event.ReasonCacheRestored, c.Name+" -> "+c.GuestPath)
-		} else if err := os.MkdirAll(hostDir, 0o755); err != nil {
+		} else if err := safepath.MkdirAll(hostDir, 0o755); err != nil {
 			return nil, nil, fmt.Errorf("cache %q: %w", c.Name, err)
 		}
 		writable := mayWrite && writes[c.Name]
@@ -313,12 +314,12 @@ func (e *Engine) snapshotPodCaches(rec *podRecord) {
 		}
 		tmp := store + ".tmp"
 		old := store + ".old"
-		if err := os.RemoveAll(tmp); err != nil {
+		if err := safepath.RemoveAll(tmp); err != nil {
 			e.events.Warn(context.Background(), event.ReasonCacheSaved, fmt.Sprintf("cache %q: %v", c.Name, err))
 			continue
 		}
 		if err := cloneCacheTree(src, tmp); err != nil {
-			_ = os.RemoveAll(tmp)
+			_ = safepath.RemoveAll(tmp)
 			e.events.Warn(context.Background(), event.ReasonCacheSaved, fmt.Sprintf("cache %q clone: %v", c.Name, err))
 			continue
 		}
@@ -332,7 +333,7 @@ func (e *Engine) snapshotPodCaches(rec *podRecord) {
 			continue
 		}
 		if live {
-			if err := os.RemoveAll(old); err != nil {
+			if err := safepath.RemoveAll(old); err != nil {
 				e.events.Warn(context.Background(), event.ReasonCacheSaved, fmt.Sprintf("cache %q: %v", c.Name, err))
 				continue
 			}
@@ -348,7 +349,7 @@ func (e *Engine) snapshotPodCaches(rec *podRecord) {
 			}
 			continue
 		}
-		_ = os.RemoveAll(old)
+		_ = safepath.RemoveAll(old)
 		e.events.Normal(context.Background(), event.ReasonCacheSaved, c.GuestPath+" -> "+store)
 	}
 }

@@ -17,12 +17,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/mlvea/darwin-node/internal/netutil"
+	"github.com/mlvea/darwin-node/internal/safepath"
 	"github.com/mlvea/darwin-node/pkg/capacity"
 	"github.com/mlvea/darwin-node/pkg/event"
 	"github.com/mlvea/darwin-node/pkg/guest"
@@ -424,14 +424,14 @@ func (e *Engine) stopWarmEntry(entry *warmEntry) {
 		e.slots.Release(entry.slotID)
 	}
 	if entry.root != "" {
-		_ = os.RemoveAll(entry.root)
+		_ = safepath.RemoveAll(entry.root)
 	}
 	disk := entry.diskDir
 	if disk == "" && entry.slotID != "" && e.cfg.CacheDir != "" {
 		disk = podMACDir(e.cfg.CacheDir, entry.slotID)
 	}
 	if disk != "" {
-		_ = os.RemoveAll(disk)
+		_ = safepath.RemoveAll(disk)
 	}
 }
 
@@ -449,10 +449,10 @@ func (e *Engine) bootWarmMachine(ctx context.Context, slotID, ref, root string) 
 	mac = hw.String()
 
 	ctrl := filepath.Join(root, "control")
-	if err := os.MkdirAll(ctrl, 0o700); err != nil {
+	if err := safepath.MkdirAll(ctrl, 0o700); err != nil {
 		return "", "", 0, 0, nil, nil, err
 	}
-	if err := os.WriteFile(filepath.Join(ctrl, types.GuestAgentTokenFile), []byte(token), 0o600); err != nil {
+	if err := safepath.WriteFile(filepath.Join(ctrl, types.GuestAgentTokenFile), []byte(token), 0o600); err != nil {
 		return "", "", 0, 0, nil, nil, err
 	}
 	shares := []types.Share{{Name: types.ControlShareName, HostPath: ctrl, ReadOnly: true}}

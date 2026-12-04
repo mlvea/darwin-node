@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mlvea/darwin-node/internal/safepath"
 	"github.com/mlvea/darwin-node/pkg/capacity"
 	"github.com/mlvea/darwin-node/pkg/image"
 )
@@ -64,7 +65,7 @@ func RecoverCache(cacheDir string, slots *capacity.Slots, maxAge time.Duration) 
 				continue
 			}
 		}
-		if err := os.RemoveAll(filepath.Join(podsDir, uid)); err != nil {
+		if err := safepath.RemoveAll(filepath.Join(podsDir, uid)); err != nil {
 			return err
 		}
 	}
@@ -123,7 +124,7 @@ func (e *Engine) sweepWarmOrphans() error {
 	if e.cfg.CacheDir == "" || e.warmCancel != nil {
 		return nil
 	}
-	return os.RemoveAll(filepath.Join(e.cfg.CacheDir, "warm"))
+	return safepath.RemoveAll(filepath.Join(e.cfg.CacheDir, "warm"))
 }
 
 // recoverCacheStores heals every cache-store entry under cacheDir.
@@ -214,19 +215,19 @@ func recoverCacheStore(store string) error {
 	}
 	if storeOK {
 		if tmpOK {
-			if err := os.RemoveAll(tmp); err != nil {
+			if err := safepath.RemoveAll(tmp); err != nil {
 				return err
 			}
 		}
 		if oldOK {
-			if err := os.RemoveAll(old); err != nil {
+			if err := safepath.RemoveAll(old); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
 	if tmpOK {
-		if err := os.RemoveAll(tmp); err != nil {
+		if err := safepath.RemoveAll(tmp); err != nil {
 			return err
 		}
 	}

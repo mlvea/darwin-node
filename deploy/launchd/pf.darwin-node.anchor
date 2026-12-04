@@ -1,0 +1,10 @@
+# darwin-node pf anchor.
+#
+# darwin-node-host-init loads this file into the anchor
+# com.apple/darwin-node when DARWIN_NODE_NETWORK_MODE is nat (the
+# default, including an empty value). Stock macOS pf.conf evaluates
+# anchor "com.apple/*", so this name is reached without editing
+# /etc/pf.conf and without replacing the main ruleset.
+#
+# This file has no pass rules and no block rules. Apple VZNAT does NAT
+# for the guest. Do not enable net.inet.ip.forwarding from this anchor.

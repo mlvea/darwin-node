@@ -82,6 +82,9 @@ func buildCommand(start starter) (*cobra.Command, *dnconfig.Config, *shutdownGat
 				return err
 			}
 			observability.SetupSlog(cfg.LogLevel)
+			if err := refusePrivilegedStart(); err != nil {
+				return err
+			}
 			ctx := dnconfig.WithVMNetwork(dnconfig.WithSupervisor(cmd.Context(), sup), vmnet)
 			if sup.Role == dnconfig.RoleSupervisor {
 				return runSupervisor(ctx, cfg, sup)
@@ -134,6 +137,7 @@ func buildCommand(start starter) (*cobra.Command, *dnconfig.Config, *shutdownGat
 	registerHardwareFlags(cmd, &cfg)
 	registerSupervisorFlags(cmd, &sup)
 	registerVMNetworkFlags(cmd, &vmnet)
+	registerPrivilegeFlags(cmd)
 
 	cmd.AddCommand(cmdDebugDump(&cfg))
 	cmd.AddCommand(cmdConsole(&cfg))

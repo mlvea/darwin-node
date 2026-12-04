@@ -49,6 +49,22 @@
 		<key>DARWIN_NODE_NETWORK_MODE</key>
 		<string>nat</string>
 	</dict>
+	<!--
+		The long-lived agent is not root. _darwinnode is the dedicated
+		service account (UID/GID 400-499, shell /usr/bin/false, home
+		/var/lib/darwin-node/home). SessionCreate gives that account a
+		security session so Virtualization.framework can use the Secure
+		Enclave with no console user logged in. Supervisors run as the
+		same uid. io.darwin-node.host-init is the one-shot root job that
+		prepares directories before this job starts. See
+		docs/privilege-model.md.
+	-->
+	<key>UserName</key>
+	<string>_darwinnode</string>
+	<key>GroupName</key>
+	<string>_darwinnode</string>
+	<key>SessionCreate</key>
+	<true/>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>KeepAlive</key>

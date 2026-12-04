@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mlvea/darwin-node/internal/safepath"
 	"github.com/mlvea/darwin-node/pkg/types"
 
 	corev1 "k8s.io/api/core/v1"
@@ -64,7 +65,7 @@ type EmptyDirLimit struct {
 
 // Materialize writes volume contents and returns shares + guest placements.
 func Materialize(req Request) ([]types.Share, []Placement, error) {
-	if err := os.MkdirAll(req.RootDir, dirPerm); err != nil {
+	if err := safepath.MkdirAll(req.RootDir, dirPerm); err != nil {
 		return nil, nil, err
 	}
 	var shares []types.Share
@@ -149,14 +150,14 @@ func materializeOne(req Request, mount corev1.VolumeMount, src *corev1.VolumeSou
 
 	case src.EmptyDir != nil:
 		hostPath = filepath.Join(req.RootDir, mount.Name)
-		return hostPath, false, mode, os.MkdirAll(hostPath, 0o755)
+		return hostPath, false, mode, safepath.MkdirAll(hostPath, 0o755)
 
 	case src.ConfigMap != nil:
 		cm := req.ConfigMaps[src.ConfigMap.Name]
 		if cm == nil {
 			if src.ConfigMap.Optional != nil && *src.ConfigMap.Optional {
 				hostPath = filepath.Join(req.RootDir, mount.Name)
-				return hostPath, true, "copy", os.MkdirAll(hostPath, dirPerm)
+				return hostPath, true, "copy", safepath.MkdirAll(hostPath, dirPerm)
 			}
 			return "", false, "", fmt.Errorf("configmap %q not found", src.ConfigMap.Name)
 		}
@@ -168,7 +169,7 @@ func materializeOne(req Request, mount corev1.VolumeMount, src *corev1.VolumeSou
 		if sec == nil {
 			if src.Secret.Optional != nil && *src.Secret.Optional {
 				hostPath = filepath.Join(req.RootDir, mount.Name)
-				return hostPath, true, "copy", os.MkdirAll(hostPath, dirPerm)
+				return hostPath, true, "copy", safepath.MkdirAll(hostPath, dirPerm)
 			}
 			return "", false, "", fmt.Errorf("secret %q not found", src.Secret.SecretName)
 		}
@@ -720,8 +721,9 @@ func cleanMountPath(p string) (string, error) {
 	return cleaned, nil
 }
 
-// volumeSubPath resolves sub inside root, creating missing directories, and
-// refuses any symlink that points outside root.
+// volumeSubPath resolves sub inside root, creating missing directories.
+// A relative or absolute symlink is refused and left in place. Sharing
+// through a link would expose a path the volume directory does not own.
 func volumeSubPath(root, sub string) (string, error) {
 	if filepath.IsAbs(sub) {
 		return "", fmt.Errorf("subPath must be relative")
@@ -730,11 +732,14 @@ func volumeSubPath(root, sub string) (string, error) {
 	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("subPath %q escapes the volume", sub)
 	}
-	rootResolved, err := resolvePath(root)
+	rootInfo, err := os.Lstat(root)
 	if err != nil {
 		return "", err
 	}
-	cur := rootResolved
+	if rootInfo.Mode()&os.ModeSymlink != 0 || !rootInfo.IsDir() {
+		return "", fmt.Errorf("subPath root is not a directory")
+	}
+	cur := root
 	parts := strings.Split(rel, string(filepath.Separator))
 	for i, part := range parts {
 		if part == "" || part == "." || part == ".." {
@@ -744,7 +749,7 @@ func volumeSubPath(root, sub string) (string, error) {
 		next := filepath.Join(cur, part)
 		fi, err := os.Lstat(next)
 		if os.IsNotExist(err) {
-			if err := os.Mkdir(next, 0o755); err != nil {
+			if err := safepath.MkdirAll(next, 0o755); err != nil {
 				return "", err
 			}
 			cur = next
@@ -754,24 +759,7 @@ func volumeSubPath(root, sub string) (string, error) {
 			return "", err
 		}
 		if fi.Mode()&os.ModeSymlink != 0 {
-			target, err := filepath.EvalSymlinks(next)
-			if err != nil {
-				return "", err
-			}
-			if !pathWithin(rootResolved, target) {
-				return "", fmt.Errorf("subPath %q symlink escapes the volume", sub)
-			}
-			if !last {
-				st, err := os.Stat(target)
-				if err != nil {
-					return "", err
-				}
-				if !st.IsDir() {
-					return "", fmt.Errorf("subPath %q traverses a non-directory", sub)
-				}
-			}
-			cur = target
-			continue
+			return "", fmt.Errorf("subPath %q is a symlink", sub)
 		}
 		if !fi.IsDir() {
 			if !last || !fi.Mode().IsRegular() {
@@ -779,9 +767,6 @@ func volumeSubPath(root, sub string) (string, error) {
 			}
 		}
 		cur = next
-	}
-	if !pathWithin(rootResolved, cur) {
-		return "", fmt.Errorf("subPath %q escapes the volume", sub)
 	}
 	return cur, nil
 }

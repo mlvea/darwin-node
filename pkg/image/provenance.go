@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/mlvea/darwin-node/internal/digest"
+	"github.com/mlvea/darwin-node/internal/safepath"
 
 	ocidigest "github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -54,7 +55,7 @@ func WriteProvenance(dir string, p Provenance) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, ProvenanceFile), raw, 0o600)
+	return safepath.WriteFile(filepath.Join(dir, ProvenanceFile), raw, 0o600)
 }
 
 // LoadProvenance reads dir/provenance.json.

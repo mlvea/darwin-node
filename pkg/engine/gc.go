@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mlvea/darwin-node/internal/safepath"
 	"github.com/mlvea/darwin-node/pkg/event"
 	"github.com/mlvea/darwin-node/pkg/image"
 
@@ -283,8 +284,9 @@ func cacheDiskUsed(path string) (float64, error) {
 	return float64(d.Used) / float64(d.Total), nil
 }
 
-// removeWithin deletes a real directory under root. A symlink is refused
-// so GC cannot follow a link out of the cache and delete a host path.
+// removeWithin deletes a real directory under root. A symlink anywhere
+// in the relative path is refused and left in place, so GC cannot follow
+// a link out of the cache and delete a host path.
 func removeWithin(root, path string) error {
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
@@ -292,15 +294,29 @@ func removeWithin(root, path string) error {
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return fmt.Errorf("refuse to delete %s outside %s", path, root)
 	}
-	info, err := os.Lstat(path)
+	info, err := os.Lstat(root)
 	if err != nil {
 		return err
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("refuse to delete symlink %s", path)
+		return fmt.Errorf("refuse to delete symlink %s", root)
+	}
+	cur := root
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		if part == "" || part == "." || part == ".." {
+			return fmt.Errorf("refuse to delete %s outside %s", path, root)
+		}
+		cur = filepath.Join(cur, part)
+		info, err = os.Lstat(cur)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refuse to delete symlink %s", cur)
+		}
 	}
 	if !info.IsDir() {
 		return fmt.Errorf("refuse to delete non-directory %s", path)
 	}
-	return os.RemoveAll(path)
+	return safepath.RemoveAll(path)
 }

@@ -3,6 +3,8 @@ package image
 import (
 	"os"
 	"path/filepath"
+
+	"github.com/mlvea/darwin-node/internal/safepath"
 )
 
 // Recover heals a pull cache left by a crash between commitCacheDir's two
@@ -97,7 +99,7 @@ func recoverImageKey(cacheRoot, key string) error {
 				} else if !os.IsNotExist(statErr) {
 					return statErr
 				} else {
-					if err := os.MkdirAll(filepath.Dir(final), 0o700); err != nil {
+					if err := safepath.MkdirAll(filepath.Dir(final), 0o700); err != nil {
 						return err
 					}
 					if err := os.Rename(backup, final); err != nil {
@@ -170,5 +172,5 @@ func removeCacheTree(path string) error {
 	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
 		return os.Remove(path)
 	}
-	return os.RemoveAll(path)
+	return safepath.RemoveAll(path)
 }

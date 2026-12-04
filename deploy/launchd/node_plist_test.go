@@ -25,6 +25,21 @@ func TestNodeAgentLaunchdAbandonsGroupAndStaysInteractive(t *testing.T) {
 	if got := plistString(text, "ProcessType"); got != "Interactive" {
 		t.Fatalf("ProcessType %q, want Interactive so App Nap does not suspend the agent", got)
 	}
+	if got := plistString(text, "UserName"); got != "_darwinnode" {
+		t.Fatalf("UserName %q, want _darwinnode", got)
+	}
+	if got := plistString(text, "GroupName"); got != "_darwinnode" {
+		t.Fatalf("GroupName %q, want _darwinnode", got)
+	}
+	if !plistBool(text, "SessionCreate") {
+		t.Fatal("node agent plist must set SessionCreate so the service account gets a security session")
+	}
+	if !strings.Contains(text, "--vm-network") || !strings.Contains(text, ">nat<") {
+		t.Fatal("node agent plist must keep the userspace NIC opt-in at nat")
+	}
+	if !strings.Contains(text, "<key>ExitTimeOut</key>") || !strings.Contains(text, "<integer>120</integer>") {
+		t.Fatal("ExitTimeOut must stay 120, above --shutdown-grace-period")
+	}
 }
 
 func plistValue(text, key string) string {

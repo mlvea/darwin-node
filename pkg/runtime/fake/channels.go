@@ -6,6 +6,7 @@ import (
 	"os"
 	"sync"
 
+	"github.com/mlvea/darwin-node/internal/safepath"
 	"github.com/mlvea/darwin-node/pkg/guest"
 	"github.com/mlvea/darwin-node/pkg/runtime"
 	"github.com/mlvea/darwin-node/pkg/types"
@@ -159,7 +160,7 @@ func (m *machine) PauseAndSave(_ context.Context, path string) error {
 	if st.State != types.VMRunning && st.State != types.VMStarting {
 		return fmt.Errorf("vm is %s", st.State)
 	}
-	if err := os.WriteFile(path, []byte("darwin-node pause\n"), 0o600); err != nil {
+	if err := safepath.WriteFile(path, []byte("darwin-node pause\n"), 0o600); err != nil {
 		return err
 	}
 	cs := stateFor(m)

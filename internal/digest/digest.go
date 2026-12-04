@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/mlvea/darwin-node/internal/safepath"
+
 	ocidigest "github.com/opencontainers/go-digest"
 )
 
@@ -58,7 +60,7 @@ func WriteSidecar(path string, d ocidigest.Digest) error {
 			}
 		}
 	}
-	return os.WriteFile(path+Suffix, []byte(body), 0o644)
+	return safepath.WriteFile(path+Suffix, []byte(body), 0o644)
 }
 
 func identityMAC(dig string, size int64, ino uint64, ctime, mtime int64, fp string) string {
