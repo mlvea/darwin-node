@@ -208,10 +208,14 @@ mount cannot be written is hardware-pending. Details:
 v1 pods are egress-only. The pod has no cluster-routable IP and is not
 a Service backend. `--network-mode=nat` (the default) attaches
 `VZNATNetworkDeviceAttachment` when the VM is created in the agent
-process. `--vm-network` is a separate flag. It defaults to `nat`.
-`userspace`, or `DARWIN_NODE_VM_NETWORK=userspace`, requires
-`--vm-supervisor=on` and runs `pkg/supervisor/netgw` inside that slot's
-supervisor: a gVisor netstack, DHCP, ARP, DNS, and a dial-time policy.
+process. `--vm-network` is a separate flag. It is not `--network-mode` or
+`DARWIN_NODE_NETWORK_MODE`. It defaults to `nat`.
+`userspace`, or `DARWIN_NODE_VM_NETWORK=userspace`, runs
+`pkg/supervisor/netgw` inside that slot's supervisor: a gVisor
+netstack, DHCP, ARP, DNS, and a dial-time policy. `CheckStartup`
+rejects that mode on the agent role when `--vm-supervisor` is off.
+That is the only rejected combination. The supervisor role accepts
+`userspace` on its own.
 Outbound TCP and UDP are NAT'd by dialing host sockets. The guest lease
 is `100.64.0.2`. Gateway and DNS are `100.64.0.1`. ICMP is not
 forwarded. IPv4 fragments are dropped.
@@ -219,10 +223,16 @@ forwarded. IPv4 fragments are dropped.
 The node agent still receives a dup of the NIC descriptor on the
 existing `AttachChannels` message. It must not read that descriptor
 while the gateway runs. Guest Ethernet is parsed only in the
-supervisor. The checked-in launchd plists do not pass
-`--vm-network=userspace`. The agent appends the flag on the spawn path
-when userspace is on, because launchd does not inherit the agent
-environment.
+supervisor. `deploy/launchd/io.darwin-node.node.plist` passes
+`--vm-network` `nat`. Change that string to `userspace` and also set
+`--vm-supervisor=on` plus a run directory. Do not set
+`DARWIN_NODE_VM_NETWORK` in that plist while the flag is present. The
+historical slot plists pass `nat` too; do not install them. A
+supervised agent removes those jobs. The agent appends
+`--vm-network=userspace` on the spawn path when userspace is on,
+because launchd does not inherit the agent environment. On `nat` the
+spawn command does not append the flag. There is no Helm value. See
+[vm-network-opt-in.md](vm-network-opt-in.md).
 
 With the supervisor on and `--vm-network` left at `nat`, the supervisor
 still uses a file-handle NIC and does not start the gateway, so that
@@ -237,8 +247,13 @@ adopt, on `Recover` and re-adopt, and when the hash changes.
 `pkg/supervisor/netgw` applies `Policy` and `Cluster` under one lock.
 The compiler starts only in that mode, and only when a list of pods,
 namespaces, services, nodes, endpointslices, and network policies is
-allowed. A supervisor that omits capability `netpolicy` fails closed.
-NAT does not compile or push. When a Service selector or an ingress
+allowed. A supervisor that omits capability `netpolicy` fails a new
+pod before `StartVM`: phase `Failed`, reason
+`UserspaceNetPolicyUnsupported`, no VM, and the pod does not stay
+`Pending` with reason `BackOff`. A VM that is already running is held
+without `StopVM` until that supervisor exits. A snapshot push that
+fails for any other reason, after `StartVM`, stops the VM and the
+engine retries the boot. NAT does not compile or push. When a Service selector or an ingress
 NetworkPolicy matches a pod on this node, the provider records Warning
 `EgressOnlyNodeV1` and still admits the pod. The chart grants get,
 list, and watch on pods, services, endpointslices, network policies,
@@ -575,7 +590,7 @@ that flag.
 | `pkg/sidecar` | Host containers |
 | `pkg/event` | Kubernetes events |
 | `pkg/observability` | slog, Prometheus, OpenTelemetry |
-| `pkg/config` | Flags, env, file. `--vm-network` lives in `vmnetwork.go` and is not a field of `Config` |
+| `pkg/config` | Flags, env, file. `--vm-network` lives in `vmnetwork.go` and `vmnetwork_startup.go` (`CheckStartup`) and is not a field of `Config` |
 | `pkg/nodecert` | Opt-in CSR bootstrap and rotation for the node client and the kubelet serving certificate. See [node-certificates.md](node-certificates.md) |
 
 ## Extension points (CRDs later)

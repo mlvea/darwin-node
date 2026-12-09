@@ -362,8 +362,9 @@ open. [vm-supervisor.md](vm-supervisor.md) records the same open items.
   read it. With `--vm-network` left at `nat`, it is not bridged to
   host NAT, so a guest booted with the flag on has no host network.
   `--vm-network=userspace` runs the per-slot egress gateway inside the
-  supervisor. The static plists under `deploy/launchd` do not pass
-  that flag. See [egress-gateway.md](egress-gateway.md).
+  supervisor. The node plist passes `--vm-network` `nat`. See
+  [vm-network-opt-in.md](vm-network-opt-in.md) and
+  [egress-gateway.md](egress-gateway.md).
 - The supervised machine does not expose the serial console.
   `--serial-console` on the in-process runtime is unchanged.
 - macOS 13 cannot save a paused VM. The save API is macOS 14. The
@@ -582,7 +583,7 @@ then an explicit flag.
 
 | Variable | Default | Flag | Meaning |
 |---|---|---|---|
-| `DARWIN_NODE_VM_NETWORK` | `nat` | `--vm-network` | `nat` keeps `VZNATNetworkDeviceAttachment` on the in-process runtime and does not compile or push a `NetPolicySnapshot`. `userspace` runs the per-slot gVisor egress gateway inside the supervisor, requires `--vm-supervisor=on` on the agent, and is the only mode that compiles and pushes the snapshot. The supervisor process accepts the flag on its own. An unknown value fails `Validate`. An explicit flag wins over `DARWIN_NODE_VM_NETWORK` |
+| `DARWIN_NODE_VM_NETWORK` | `nat` | `--vm-network` | `nat` keeps `VZNATNetworkDeviceAttachment` on the in-process runtime and does not compile or push a `NetPolicySnapshot`. `userspace` runs the per-slot gVisor egress gateway inside the supervisor and is the only mode that compiles and pushes the snapshot. This is not `--network-mode` or `DARWIN_NODE_NETWORK_MODE`. `(*VMNetwork).MergeEnv` copies a non-empty variable onto the mode and does not validate. `registerVMNetworkFlags` runs after that, so an explicit flag replaces the variable and an empty variable leaves `nat` from `DefaultVMNetwork()`. `CheckStartup` trims and lowercases the mode, turns an empty value into `nat`, and is what `Validate` calls. The only rejected combination is `userspace` on the agent role when `--vm-supervisor` is off (`--vm-network=userspace requires --vm-supervisor=on`). The supervisor role accepts `userspace` with that flag off. `nat` has no supervisor requirement. Any other value fails with `vm network must be nat or userspace` |
 
 v1 pods are egress-only: no cluster-routable pod IP, and the pod is not
 a Service backend. The guest lease under userspace is `100.64.0.2`.
@@ -590,9 +591,19 @@ Gateway and DNS are `100.64.0.1`. ICMP is not forwarded. IPv4 fragments
 are dropped. The node agent receives a dup of the NIC descriptor and
 must not read it while the gateway runs. When the agent spawns a
 supervisor with userspace on, it appends `--vm-network=userspace`,
-because launchd does not inherit the agent environment. The static
-plists in `deploy/launchd` (`io.darwin-node.node.plist` and the
-historical `io.darwin-node.slot-*.plist` files) do not pass the flag.
+because launchd does not inherit the agent environment. On `nat` that
+command does not append `--vm-network`.
+
+`deploy/launchd/io.darwin-node.node.plist` passes `--vm-network` `nat`.
+Change that string to `userspace` and also set `--vm-supervisor=on`
+plus a run directory. Do not set `DARWIN_NODE_VM_NETWORK` in that
+plist's `EnvironmentVariables` while the flag is present: the explicit
+flag wins, so an environment edit would not opt in. The historical
+`io.darwin-node.slot-*.plist` files also pass `--vm-network` `nat`.
+Do not install them. An agent started with `--vm-supervisor=on`
+removes those jobs. `hack/dev-standalone.sh` passes `--vm-network=nat`.
+There is no Helm value for this flag. See
+[vm-network-opt-in.md](vm-network-opt-in.md).
 With `userspace`, the agent pushes each pod's `NetPolicySnapshot` on
 `ctrl.sock` after `StartVM`'s adopt, on `Recover` and re-adopt (the
 agent's reconnect to a supervisor that is still running), and when the
@@ -601,10 +612,14 @@ under one lock. The compiler starts only in this mode, and only when a
 list of pods, namespaces, services, nodes, endpointslices, and network
 policies is allowed. `Forbidden` or `Unauthorized` emits `NetPolicyRBAC`
 once and leaves the gateways on the built-in default deny. A supervisor
-that omits capability `netpolicy` fails closed: a new pod is refused
-before `StartVM` (slot released, node not cordoned); a VM already
-running is held without `StopVM` and the node is cordoned
-`SupervisorVersionSkew` / `UserspaceNetPolicyUnsupported`. NAT stays
+that omits capability `netpolicy` fails closed. A new pod is `Failed`
+with reason `UserspaceNetPolicyUnsupported` before `StartVM`: no VM is
+booted, the slot is released, the node is not cordoned, and the pod
+does not stay `Pending` with reason `BackOff`. A VM already running is
+held without `StopVM` and the node is cordoned
+`SupervisorVersionSkew` / `UserspaceNetPolicyUnsupported`. A snapshot
+push that fails for any other reason, after `StartVM`, stops the VM
+and the engine retries the boot (`Pending` / `BackOff`). NAT stays
 the default until a real `VZFileHandleNetworkDeviceAttachment` and
 hardware-gate stage 3 have been run on a Mac Mini. Those checks have
 not been run. See [egress-gateway.md](egress-gateway.md),
@@ -615,7 +630,9 @@ not been run. See [egress-gateway.md](egress-gateway.md),
 
 `deploy/helm/darwin-node` (chart 0.3.1, app version 0.3.0) installs RBAC for the Mac fleet.
 The agent itself still runs on the Mac via launchd, not as a Linux pod.
-The chart does not start VMs.
+The chart does not start VMs and does not render process arguments, so
+there is no Helm value for `--vm-network`. The opt-in is the launchd
+plist. See [vm-network-opt-in.md](vm-network-opt-in.md).
 
 `runtimeClass.enabled` (default `false`) installs a RuntimeClass named
 `darwin-vm`. Its scheduling block carries the static tolerations,

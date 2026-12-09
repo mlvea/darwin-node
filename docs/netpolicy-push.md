@@ -57,11 +57,14 @@ Userspace mode does not run a pod on the built-in default policy just
 because the supervisor is old.
 
 - A new pod: `Start` returns `ErrNetPolicyUnsupported` before `StartVM`.
-  No VM is created. The engine fails the pod with reason
-  `UserspaceNetPolicyUnsupported` and emits that event. The slot is
-  released on the existing start-error path. The node is not cordoned.
-- A VM that is already running (adopt or recover): the agent holds the
-  slot the way a wire-major mismatch does. It does not call `StopVM`.
+  No VM is created. The error is permanent, so the engine does not
+  leave the pod `Pending` with reason `BackOff` and does not retry the
+  boot. The pod phase is `Failed`, the pod reason and the event reason
+  are `UserspaceNetPolicyUnsupported`, and the slot is released on the
+  existing start-error path. The node is not cordoned.
+- A VM that is already running (adopt or recover) is not that failure.
+  The VM stays up. The agent holds the slot the way a wire-major
+  mismatch does. It does not call `StopVM`.
   The hold keeps a control connection so the dead-man stays disarmed,
   and it does not end early if a later dial advertises the capability.
   The slot stays occupied until that supervisor process exits. The hold
@@ -85,13 +88,28 @@ exit. Gateways stay on the built-in default deny, which refuses
 cluster and private ranges and does not answer `*.svc.cluster.local`.
 Any other probe error is logged and the compiler still starts.
 
-`Forward` pushes each emitted snapshot. A per-pod push error is reported
-on the pod and does not stop the stream. A push error on `Start`, when
-a snapshot is already cached, stops the VM and fails the pod. A push
-error on `Recover` stops that slot's VM inside `Recover`; the machine
-is not returned, so the pod stays on the restart settlement. A VM with
-no snapshot yet still starts; the gateway stays default-deny until the
-first snapshot arrives.
+`Forward` pushes each emitted snapshot. A per-pod error on a VM that is
+already running is reported through the failure callback and does not
+stop the stream. That callback fails the pod.
+
+A push during `Start`, when a snapshot is already cached, runs after
+`StartVM`, inside adopt. `Start` then calls `StopVM` and returns the
+error. A missing `netpolicy` capability is not this path: that error
+is `ErrNetPolicyUnsupported` and is returned before `StartVM`. Any
+other push error is not permanent. That includes `ErrNetPolicy` from a
+rejected snapshot, a dropped control connection, and an apply failure.
+The engine stops the machine, releases the slot, leaves the pod
+`Pending` with reason `BackOff`, and retries the boot. It does not
+fail the pod. A dropped control connection can be transient, so these
+errors stay on that retry.
+
+A push error on `Recover` is not the missing-capability hold.
+`Recover` calls `StopVM`, removes the lease, and does not return the
+machine. The pod stays on the node-restart settlement.
+`restartPolicy: Never` is `Failed` / `NodeRestarted` and is not started
+again. `Always`, `OnFailure`, and an empty policy receive one restart
+credit and boot again. A VM with no snapshot yet still starts; the
+gateway stays default-deny until the first snapshot arrives.
 
 Pushes happen after `StartVM`, on that start's adopt; on `Recover`
 and re-adopt, which is the agent's reconnect to a supervisor that is
@@ -138,8 +156,13 @@ generations, oversize rejection, a missing capability on a new start
 and on recover, gateway enforcement with the fake guest (VIP
 translation, direct pod IP denied, deny mode, hard denies, service
 DNS, teardown of a disallowed flow), re-push after adopt, and re-push
-after a new supervisor process. `FuzzNetPolicyMessage` fuzzes the
-decoder.
+after a new supervisor process. SimVZ covers `StartVM` with the
+gateway on: an egress deny after the adopt push opens no host socket,
+a later generation is pushed again and allows the dial, and a
+supervisor that omits `netpolicy` does not boot the VM. The engine
+test for that last case expects phase `Failed`, reason
+`UserspaceNetPolicyUnsupported`, and no `BackOff` event.
+`FuzzNetPolicyMessage` fuzzes the decoder.
 
 ## Hardware-pending
 
