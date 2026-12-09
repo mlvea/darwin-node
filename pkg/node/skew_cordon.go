@@ -126,18 +126,23 @@ func (s *SkewCordon) Apply(n *corev1.Node) {
 	s.observeOperator()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	cordoned := false
+	reason := ""
 	if s.holds > 0 {
 		if !s.yielded {
 			n.Spec.Unschedulable = true
+			cordoned = true
+			reason = s.reason
 		}
 		s.upsertLocked(n)
-		return
+	} else {
+		s.removeLocked(n)
+		if s.cordonedByUs {
+			n.Spec.Unschedulable = false
+			s.cordonedByUs = false
+		}
 	}
-	s.removeLocked(n)
-	if s.cordonedByUs {
-		n.Spec.Unschedulable = false
-		s.cordonedByUs = false
-	}
+	applyVMSlots(n, cordoned, reason)
 }
 
 // Events is a copy of the cordon and clear records.
