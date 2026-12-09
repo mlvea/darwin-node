@@ -134,6 +134,7 @@ func buildCommand(start starter) (*cobra.Command, *dnconfig.Config, *shutdownGat
 	registerHardwareFlags(cmd, &cfg)
 	registerSupervisorFlags(cmd, &sup)
 	registerVMNetworkFlags(cmd, &vmnet)
+	registerActiveDeadlineFlags(cmd)
 
 	cmd.AddCommand(cmdDebugDump(&cfg))
 	cmd.AddCommand(cmdConsole(&cfg))

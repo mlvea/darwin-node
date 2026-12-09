@@ -134,6 +134,9 @@ func (e *Engine) Create(ctx context.Context, pod *corev1.Pod, creds Credentials)
 	}
 
 	e.events.Normal(ctx, event.ReasonCreated, "accepted macOS pod; booting VM")
+	// Admission for the ceiling happens before start takes a slot. start
+	// announces again; the second call does not emit another event.
+	e.AnnounceActiveDeadline(ctx, pod)
 	go func() {
 		defer rec.startDone.Done()
 		e.start(pctx, rec, creds)
@@ -142,6 +145,14 @@ func (e *Engine) Create(ctx context.Context, pod *corev1.Pod, creds Credentials)
 }
 
 func (e *Engine) start(ctx context.Context, rec *podRecord, creds Credentials) {
+	// The deadline is counted from acceptance, before pull and before a
+	// slot. An already-expired pod stops here and never boots.
+	e.trackActiveDeadline(ctx, rec)
+	defer e.finishActiveDeadline(rec)
+	if e.deadlineFired(rec) {
+		e.publishActiveDeadline(rec)
+		return
+	}
 	rec.mu.Lock()
 	pod := rec.pod.DeepCopy()
 	rec.mu.Unlock()
@@ -247,9 +258,16 @@ func (e *Engine) start(ctx context.Context, rec *podRecord, creds Credentials) {
 			return perr
 		})
 		if err != nil {
-			if ctx.Err() == nil {
-				e.failImagePull(rec, err)
+			// A deadline during pull cancels the pod context. Publish that
+			// as DeadlineExceeded and do not take a slot. Delete wins when
+			// it already set a terminal phase.
+			if e.giveUpForDeadline(rec) || ctx.Err() != nil {
+				return
 			}
+			e.failImagePull(rec, err)
+			return
+		}
+		if e.giveUpForDeadline(rec) {
 			return
 		}
 		e.finishImagePull(pullUID, pod.Spec.Containers[0].Image)
@@ -261,6 +279,12 @@ func (e *Engine) start(ctx context.Context, rec *podRecord, creds Credentials) {
 	var machine runtime.Machine
 	uid := string(pod.UID)
 	if err := e.retryTransient(ctx, rec, "VM boot", func() error {
+		if e.giveUpForDeadline(rec) {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return context.Canceled
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
