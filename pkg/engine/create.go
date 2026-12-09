@@ -239,9 +239,11 @@ func (e *Engine) start(ctx context.Context, rec *podRecord, creds Credentials) {
 
 	if e.rt.Name() == types.RuntimeVZ {
 		var disk, aux, hw string
-		err := e.retryTransient(ctx, rec, "image pull", func() error {
+		pullUID := string(pod.UID)
+		e.beginImagePull(pullUID)
+		err := e.retryImagePull(ctx, rec, func() error {
 			var perr error
-			disk, aux, hw, perr = e.resolveImage(ctx, pod.Spec.Containers[0].Image, string(pod.UID), pod.Spec.Containers[0].ImagePullPolicy, creds)
+			disk, aux, hw, perr = e.resolveImage(ctx, pod.Spec.Containers[0].Image, pullUID, pod.Spec.Containers[0].ImagePullPolicy, creds)
 			return perr
 		})
 		if err != nil {
@@ -250,6 +252,7 @@ func (e *Engine) start(ctx context.Context, rec *podRecord, creds Credentials) {
 			}
 			return
 		}
+		e.finishImagePull(pullUID, pod.Spec.Containers[0].Image)
 		spec.DiskPath = disk
 		spec.AuxPath = aux
 		spec.HardwareModelData = hw
@@ -296,10 +299,16 @@ func (e *Engine) start(ctx context.Context, rec *podRecord, creds Credentials) {
 		return nil
 	}); err != nil {
 		if ctx.Err() == nil {
+			e.noteBootFailed(uid)
 			e.fail(rec, err)
 		}
 		return
 	}
+	// The slot stays with this pod for the dial. Publishing SlotAcquired
+	// only after Start has committed avoids a True/False flap when Create
+	// fails and the attempt releases the slot before the next try.
+	e.noteSlotSticky(uid)
+	e.noteColdBoot(uid, e.now())
 	e.serveConsole(rec)
 	e.noteImageRef(pod.Spec.Containers[0].Image)
 	e.runConnected(ctx, rec, pod, creds, machine, token, places)
@@ -324,6 +333,7 @@ func (e *Engine) startAdopted(ctx context.Context, rec *podRecord, pod *corev1.P
 			return
 		}
 	}
+	e.noteSlotSticky(string(pod.UID))
 	// The guest agent is still inside Serve on the readiness dial. Close
 	// that session now, immediately before the pod dials, so the agent
 	// loops and connects again. Closing earlier (while the VM sits idle,
