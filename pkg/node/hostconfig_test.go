@@ -24,7 +24,7 @@ func TestHostConfigConditionTransitions(t *testing.T) {
 	bindHostConfig(p, st)
 
 	n := p.nodeSnapshot()
-	c := mustCond(t, n, hostconfig.ConditionHostConfig)
+	c := mustHostConfigCond(t, n, hostconfig.ConditionHostConfig)
 	if c.Status != corev1.ConditionUnknown || c.Reason != "HostConfigPending" {
 		t.Fatalf("before probe: %+v", c)
 	}
@@ -40,7 +40,7 @@ func TestHostConfigConditionTransitions(t *testing.T) {
 	st.mu.Unlock()
 	time.Sleep(20 * time.Millisecond)
 	n = p.nodeSnapshot()
-	c = mustCond(t, n, hostconfig.ConditionHostConfig)
+	c = mustHostConfigCond(t, n, hostconfig.ConditionHostConfig)
 	if c.Status != corev1.ConditionUnknown || c.Reason != "NoDesiredHash" {
 		t.Fatalf("no desired: %+v", c)
 	}
@@ -60,7 +60,7 @@ func TestHostConfigConditionTransitions(t *testing.T) {
 
 	time.Sleep(20 * time.Millisecond)
 	n = p.nodeSnapshot()
-	c = mustCond(t, n, hostconfig.ConditionHostConfig)
+	c = mustHostConfigCond(t, n, hostconfig.ConditionHostConfig)
 	if !c.LastTransitionTime.Equal(&unknownAt) {
 		t.Fatalf("unknown transition moved %s -> %s", unknownAt.Format(time.RFC3339Nano), c.LastTransitionTime.Format(time.RFC3339Nano))
 	}
@@ -72,7 +72,7 @@ func TestHostConfigConditionTransitions(t *testing.T) {
 	st.noteAnnotations(map[string]string{hostconfig.AnnDesiredConfigHash: rep.Hash})
 	time.Sleep(20 * time.Millisecond)
 	n = p.nodeSnapshot()
-	c = mustCond(t, n, hostconfig.ConditionHostConfig)
+	c = mustHostConfigCond(t, n, hostconfig.ConditionHostConfig)
 	if c.Status != corev1.ConditionTrue || c.Reason != "ConfigMatch" {
 		t.Fatalf("match: %+v", c)
 	}
@@ -83,7 +83,7 @@ func TestHostConfigConditionTransitions(t *testing.T) {
 
 	time.Sleep(20 * time.Millisecond)
 	n = p.nodeSnapshot()
-	c = mustCond(t, n, hostconfig.ConditionHostConfig)
+	c = mustHostConfigCond(t, n, hostconfig.ConditionHostConfig)
 	if !c.LastTransitionTime.Equal(&matchAt) {
 		t.Fatal("ConfigMatch transition moved while status stayed True")
 	}
@@ -96,7 +96,7 @@ func TestHostConfigConditionTransitions(t *testing.T) {
 		hostconfig.AnnDesiredComponents: `{"pf_anchor_sha256":"other","launchd_plists_sha256":"other"}`,
 	})
 	n = p.nodeSnapshot()
-	c = mustCond(t, n, hostconfig.ConditionHostConfig)
+	c = mustHostConfigCond(t, n, hostconfig.ConditionHostConfig)
 	if c.Status != corev1.ConditionFalse || c.Reason != "PfDrift" {
 		t.Fatalf("pf: %+v", c)
 	}
@@ -111,7 +111,7 @@ func TestHostConfigConditionTransitions(t *testing.T) {
 	})
 	time.Sleep(20 * time.Millisecond)
 	n = p.nodeSnapshot()
-	c = mustCond(t, n, hostconfig.ConditionHostConfig)
+	c = mustHostConfigCond(t, n, hostconfig.ConditionHostConfig)
 	if c.Status != corev1.ConditionFalse || c.Reason != "PlistDrift" {
 		t.Fatalf("plist: %+v", c)
 	}
@@ -125,7 +125,7 @@ func TestHostConfigConditionTransitions(t *testing.T) {
 	st.mu.Unlock()
 	st.noteAnnotations(map[string]string{hostconfig.AnnDesiredConfigHash: rep.Hash})
 	n = p.nodeSnapshot()
-	c = mustCond(t, n, hostconfig.ConditionHostConfig)
+	c = mustHostConfigCond(t, n, hostconfig.ConditionHostConfig)
 	if c.Status != corev1.ConditionFalse || c.Reason != "AutoUpdateEnabled" {
 		t.Fatalf("auto: %+v", c)
 	}
@@ -173,7 +173,7 @@ func TestHostConfigBadComponentJSON(t *testing.T) {
 		hostconfig.AnnDesiredConfigHash: strings.Repeat("d", 64),
 		hostconfig.AnnDesiredComponents: `{`,
 	})
-	c := mustCond(t, p.nodeSnapshot(), hostconfig.ConditionHostConfig)
+	c := mustHostConfigCond(t, p.nodeSnapshot(), hostconfig.ConditionHostConfig)
 	if c.Status != corev1.ConditionFalse || c.Reason != "ConfigDrift" {
 		t.Fatalf("%+v", c)
 	}
@@ -196,7 +196,7 @@ func TestHostConfigStartDoesNotBlockOnProbe(t *testing.T) {
 	if time.Since(started) > time.Second {
 		t.Fatal("StartHostConfig waited for the probe")
 	}
-	c := mustCond(t, p.nodeSnapshot(), hostconfig.ConditionHostConfig)
+	c := mustHostConfigCond(t, p.nodeSnapshot(), hostconfig.ConditionHostConfig)
 	if c.Reason != "HostConfigPending" {
 		t.Fatalf("startup condition %+v", c)
 	}
@@ -274,7 +274,7 @@ func sampleHostReport(t *testing.T) hostconfig.Report {
 	return r
 }
 
-func mustCond(t *testing.T, n *corev1.Node, typ string) corev1.NodeCondition {
+func mustHostConfigCond(t *testing.T, n *corev1.Node, typ string) corev1.NodeCondition {
 	t.Helper()
 	c, ok := conditionByType(n.Status.Conditions, corev1.NodeConditionType(typ))
 	if !ok {

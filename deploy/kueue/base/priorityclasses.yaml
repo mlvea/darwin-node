@@ -1,0 +1,29 @@
+# Pending pods of these classes never preempt a running pod. A booted
+# macOS VM stays up until it finishes, is canceled, or hits its deadline.
+# Critical only wins the next admission. None of these is the cluster default.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: darwin-ci-critical
+value: 100000
+preemptionPolicy: Never
+globalDefault: false
+description: Release and main-branch macOS CI. Does not preempt a booted VM.
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: darwin-ci-default
+value: 10000
+preemptionPolicy: Never
+globalDefault: false
+description: Ordinary macOS CI. Does not preempt a booted VM.
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: darwin-ci-background
+value: 1000
+preemptionPolicy: Never
+globalDefault: false
+description: Backfill macOS CI. Does not preempt a booted VM.

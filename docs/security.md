@@ -106,13 +106,16 @@ and whenever the compiler emits a new hash. `ApplySnapshot` replaces
 `Policy` and `Cluster` under one admission lock, then closes the host
 socket of any tracked flow the new snapshot disallows. Hard denies
 still win. A supervisor that does not advertise `netpolicy` fails
-closed: a new pod is refused before `StartVM` (reason
-`UserspaceNetPolicyUnsupported`, slot released, node not cordoned); a
-VM that is already running is held without `StopVM` until that
-supervisor exits, and the node is cordoned
+closed. A new pod is `Failed` with reason
+`UserspaceNetPolicyUnsupported` before `StartVM`: no VM is booted, the
+slot is released, the node is not cordoned, and the pod does not stay
+`Pending` with reason `BackOff`. A VM that is already running is held
+without `StopVM` until that supervisor exits, and the node is cordoned
 `SupervisorVersionSkew` / `UserspaceNetPolicyUnsupported`. A
 wire-major mismatch is decided first and keeps reason
-`WireMajorMismatch`. Detail:
+`WireMajorMismatch`. A snapshot push that fails for any other reason,
+after `StartVM`, stops the VM and the engine retries the boot
+(`Pending` / `BackOff`). That retry is still open. Detail:
 [network-policy-snapshot.md](network-policy-snapshot.md) and
 [netpolicy-push.md](netpolicy-push.md).
 
@@ -122,13 +125,23 @@ wire-major mismatch is decided first and keeps reason
 each slot's `SOCK_DGRAM` socketpair inside that slot's
 `darwin-node --role=supervisor`. The stack is gVisor
 (`gvisor.dev/gvisor`, Apache-2.0, recorded by `make licenses` in
-`THIRD_PARTY_NOTICES`). Userspace requires `--vm-supervisor=on` on the
-agent. The supervisor process accepts the flag on its own. The agent
-appends `--vm-network=userspace` when it spawns that supervisor, because
-launchd does not inherit the agent environment. The static plists in
-`deploy/launchd` do not pass the flag. `io.darwin-node.node.plist` sets
-`--listen-address` and does not set `--vm-network`. The historical slot
-plists set `--role=supervisor` and do not set it either.
+`THIRD_PARTY_NOTICES`). `CheckStartup` requires `--vm-supervisor=on` on
+the agent role for `userspace`. That is the only rejected combination.
+The supervisor
+process accepts the flag on its own. The agent appends
+`--vm-network=userspace` when it spawns that supervisor, because
+launchd does not inherit the agent environment. On `nat` the spawn
+command does not append the flag. `io.darwin-node.node.plist` passes
+`--vm-network` `nat` beside `--listen-address`. Change that string to
+`userspace` and also set `--vm-supervisor=on` plus a run directory.
+Do not set `DARWIN_NODE_VM_NETWORK` in that plist while the flag is
+present. `--vm-network` is not `--network-mode` or
+`DARWIN_NODE_NETWORK_MODE`. The historical slot plists also pass
+`--vm-network` `nat`. Do not install them. A supervised agent removes
+those jobs. `hack/dev-standalone.sh` passes `--vm-network=nat`. The
+Helm chart does not run the agent and renders no process arguments,
+so there is no value for this flag. See
+[vm-network-opt-in.md](vm-network-opt-in.md).
 
 The guest lease is `100.64.0.2`. Gateway and DNS are `100.64.0.1`.
 ICMP is not forwarded. IPv4 fragments are dropped. Frames that are not
@@ -705,8 +718,9 @@ boundary for the slot. The full model is
   With `--vm-network` left at `nat`, the descriptor is not bridged to
   host NAT, so a guest booted with the supervisor on has no host
   network. `--vm-network=userspace` runs the gateway inside the
-  supervisor. The checked-in launchd plists do not pass that flag.
-  See [Guest egress](#guest-egress) and
+  supervisor. The node plist passes `--vm-network` `nat`.
+  See [Guest egress](#guest-egress),
+  [vm-network-opt-in.md](vm-network-opt-in.md), and
   [egress-gateway.md](egress-gateway.md).
 - The adapter calls `supervisor.Adopt` on first attach and on `Recover`
   (a fresh Connect, then the death watch). The slot is released once

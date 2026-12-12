@@ -1,0 +1,11 @@
+# Example fleet: shared classes and flavor, plus team-a and team-b.
+# kubectl apply -k deploy/kueue
+# The controller config fragment in base/ is not a resource. Merge it
+# into the Kueue install before applying this tree. See
+# docs/multi-team-queueing.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - base
+  - overlays/team-a
+  - overlays/team-b

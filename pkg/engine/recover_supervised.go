@@ -208,6 +208,7 @@ func (e *Engine) launchRecovered(start *recoveredStart, creds Credentials) error
 		}
 	}
 	e.events.Normal(ctx, event.ReasonStarting, "reattaching live macOS VM")
+	e.AnnounceActiveDeadline(ctx, pod)
 	go func() {
 		defer rec.startDone.Done()
 		e.runRecovered(ctx, rec, creds)
@@ -231,6 +232,14 @@ func (e *Engine) runRecovered(ctx context.Context, rec *podRecord, creds Credent
 	}
 	if code, ok := supervisorWorkloadResult(machine); ok {
 		e.finishSupervisorWorkload(rec, code)
+		return
+	}
+	// Recompute from the adopted pod's start time. Do not dial, and do
+	// not keep the slot, when that deadline has already passed.
+	e.trackActiveDeadline(ctx, rec)
+	defer e.finishActiveDeadline(rec)
+	if e.deadlineFired(rec) {
+		e.publishActiveDeadline(rec)
 		return
 	}
 	token := e.recoveredAgentToken(string(pod.UID))
@@ -303,7 +312,7 @@ func (e *Engine) runRecovered(ctx context.Context, rec *podRecord, creds Credent
 		return
 	}
 
-	now := metav1.Now()
+	now := metav1.NewTime(e.now())
 	rec.mu.Lock()
 	rec.machine = machine
 	rec.agent = cli

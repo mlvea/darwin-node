@@ -93,6 +93,7 @@ func (m *Manager) pull(ctx context.Context, ref string, creds RegistryCreds, ign
 			if err := m.VerifyCached(ctx, ref, creds, img.Dir); err != nil {
 				return LocalImage{}, err
 			}
+			noteCacheLookup(ref, CacheHitSnapshot)
 			return img, nil
 		}
 	}
@@ -107,6 +108,10 @@ func (m *Manager) pull(ctx context.Context, ref string, creds RegistryCreds, ign
 	w := &pullWait{done: make(chan struct{}), waiters: 1, cancel: cancel}
 	m.inflight[flight] = w
 	m.mu.Unlock()
+	// One sample per flight leader. Joiners wait on the same flight and
+	// do not count as another miss. A cache hit returned above never
+	// reaches this line and does not record pull duration.
+	noteCacheLookup(ref, CacheMissPull)
 
 	go func() {
 		start := time.Now()

@@ -259,6 +259,9 @@ func (c *Config) MergeEnv() error {
 		}
 		c.ReservedEphemeral = q
 	}
+	if err := c.mergeActiveDeadlineEnv(); err != nil {
+		return err
+	}
 	c.mergeImagePolicyEnv()
 	return c.mergeHardwareEnv()
 }

@@ -67,12 +67,18 @@ func (e *Engine) WorkloadExitCode(namespace, name string) (int32, bool) {
 	return *rec.guestExit, true
 }
 
-// List returns all pods.
+// List returns all pods. Status is built after the map lock is released:
+// publishing conditions records events and samples slot time, and neither
+// of those may run while e.mu is held.
 func (e *Engine) List() []*corev1.Pod {
 	e.mu.RLock()
-	defer e.mu.RUnlock()
-	out := make([]*corev1.Pod, 0, len(e.pods))
+	recs := make([]*podRecord, 0, len(e.pods))
 	for _, rec := range e.pods {
+		recs = append(recs, rec)
+	}
+	e.mu.RUnlock()
+	out := make([]*corev1.Pod, 0, len(recs))
+	for _, rec := range recs {
 		out = append(out, e.podFrom(rec))
 	}
 	return out
@@ -80,9 +86,15 @@ func (e *Engine) List() []*corev1.Pod {
 
 func (e *Engine) podFrom(rec *podRecord) *corev1.Pod {
 	rec.mu.Lock()
-	defer rec.mu.Unlock()
 	p := rec.pod.DeepCopy()
 	p.Status = e.buildStatusLocked(rec)
+	uid := ""
+	if rec.pod != nil {
+		uid = string(rec.pod.UID)
+	}
+	rec.mu.Unlock()
+	e.emitDarwinEvents(e.drainDarwinEvents(uid))
+	e.SampleFairness()
 	return p
 }
 
@@ -156,6 +168,7 @@ func (e *Engine) buildStatusLocked(rec *podRecord) corev1.PodStatus {
 	}
 	containersReady := boolCond(corev1.ContainersReady, ready, now, rec)
 	podReady := boolCond(corev1.PodReady, ready, now, rec)
+	darwin := e.darwinConditionsLocked(rec, now)
 	if vmReady && !ready {
 		msg := sidecarDownMessageLocked(rec)
 		reason := "SidecarNotRunning"
@@ -180,12 +193,12 @@ func (e *Engine) buildStatusLocked(rec *podRecord) corev1.PodStatus {
 		StartTime:             startTime,
 		ContainerStatuses:     statuses,
 		InitContainerStatuses: copyContainerStatuses(rec.initStatuses),
-		Conditions: []corev1.PodCondition{
+		Conditions: append([]corev1.PodCondition{
 			{Type: corev1.PodScheduled, Status: corev1.ConditionTrue, LastTransitionTime: stampTransition(rec, corev1.PodScheduled, corev1.ConditionTrue, now)},
 			boolCond(corev1.PodInitialized, rec.initialized || len(rec.pod.Spec.InitContainers) == 0, now, rec),
 			containersReady,
 			podReady,
-		},
+		}, darwin...),
 	}
 }
 
