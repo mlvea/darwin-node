@@ -106,6 +106,9 @@ func (c *VirtualClock) Advance(d time.Duration) {
 		default:
 		}
 	}
+	// Deadline waits are not probe timers. Deliver them after the lock is
+	// released so the callback can read Now.
+	notifyVirtualDeadline(c, now)
 }
 
 // SetVirtualClockForTest installs c as the probe and start-backoff clock.

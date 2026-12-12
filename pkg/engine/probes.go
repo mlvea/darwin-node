@@ -241,6 +241,11 @@ func (e *Engine) nextProbeDelay(rec *podRecord, sched *vmProbeSched, interval ti
 			}
 		}
 	}
+	// Wake at the active deadline when it is sooner than the next probe.
+	// The wait only shrinks, so a shorter backoff is left alone.
+	if when, ok := e.activeDeadlineAtLocked(rec); ok {
+		tighten(when)
+	}
 	return clampProbeWait(wait)
 }
 
@@ -264,6 +269,9 @@ func (e *Engine) watch(ctx context.Context, rec *podRecord) {
 	// without waiting out the next period.
 	step := func() bool {
 		if ctx.Err() != nil {
+			return false
+		}
+		if !e.observeActiveDeadline(rec) {
 			return false
 		}
 		restarted, keep := e.noteVMDeath(ctx, rec)

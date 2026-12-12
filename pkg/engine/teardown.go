@@ -35,6 +35,7 @@ func (e *Engine) Close() error {
 	e.closeOnce.Do(func() {
 		e.draining.Store(true)
 		e.closeErr = errors.Join(e.shutdownWarmPool(), e.stopAdoptedMachines(), e.stopPodMachines())
+		e.clearPodLifecycle()
 	})
 	return e.closeErr
 }
@@ -183,6 +184,7 @@ func applyStopPhaseLocked(rec *podRecord, grace int64) {
 }
 
 func (e *Engine) teardown(ctx context.Context, rec *podRecord, grace int64, runHooks bool) {
+	e.haltActiveDeadline(rec)
 	rec.mu.Lock()
 	if rec.cancel != nil {
 		rec.cancel()
@@ -208,6 +210,9 @@ func (e *Engine) teardown(ctx context.Context, rec *podRecord, grace int64, runH
 		ns, name = pod.Namespace, pod.Name
 	}
 	rec.mu.Unlock()
+	// The slot is still held. Count the time up to teardown against the
+	// phase the pod was in, then the rest against teardown.
+	e.SampleFairness()
 
 	key := Key(ns, name)
 	e.hostports.Release(key)
@@ -255,6 +260,7 @@ func (e *Engine) teardown(ctx context.Context, rec *podRecord, grace int64, runH
 		_ = os.RemoveAll(warmDisk)
 	}
 	if uid != "" && !e.skewHolding(uid) {
+		e.SampleFairness()
 		e.slots.Release(uid)
 	}
 }
@@ -356,6 +362,7 @@ func (e *Engine) Delete(ctx context.Context, namespace, name string, grace int64
 	// can return. The slot stays held across that wait: teardown used to
 	// release it while start was still inside Runtime.Create, and the next
 	// two pods then booted a third VM.
+	e.haltActiveDeadlineUID(uid)
 	if rec.cancel != nil {
 		rec.cancel()
 		rec.cancel = nil

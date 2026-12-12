@@ -1,0 +1,27 @@
+# Same template as team-a, for the other half of a 2-slot fleet.
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata:
+  name: team-b
+spec:
+  cohortName: darwin-fleet
+  queueingStrategy: BestEffortFIFO
+  namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: team-b
+  admissionScope:
+    admissionMode: UsageBasedAdmissionFairSharing
+  preemption:
+    reclaimWithinCohort: Never
+    borrowWithinCohort:
+      policy: Never
+    withinClusterQueue: Never
+  resourceGroups:
+    - coveredResources:
+        - darwin.node/vm-slot
+      flavors:
+        - name: darwin-macos-slot
+          resources:
+            - name: darwin.node/vm-slot
+              nominalQuota: "1"
+              borrowingLimit: "1"
