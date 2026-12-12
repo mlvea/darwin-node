@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mlvea/darwin-node/internal/safepath"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -32,7 +34,7 @@ func PrepareDir(path string) error {
 		if !os.IsNotExist(err) {
 			return fmt.Errorf("cert dir: %w", err)
 		}
-		if err := os.MkdirAll(path, 0o700); err != nil {
+		if err := safepath.MkdirAll(path, 0o700); err != nil {
 			return fmt.Errorf("create cert dir: %w", err)
 		}
 	} else {

@@ -6,7 +6,24 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/mlvea/darwin-node/internal/safepath"
 )
+
+// supervisorLaunchdDomain is the launchd domain a transient slot job is
+// bootstrapped into. It is the same uid as the agent. A GUI-session
+// domain (gui/<uid>) is not used: Local Network Privacy prompts for
+// LaunchAgents, and FileVault auto-login makes that session fragile.
+// VZ .vzvmsave state is hardware-encrypted per user, so the supervisor
+// has to be this uid. Bootout still clears a leftover gui job.
+func supervisorLaunchdDomain(uid int) string {
+	return fmt.Sprintf("user/%d", uid)
+}
+
+// supervisorLaunchdTarget is domain/label for kickstart and bootout.
+func supervisorLaunchdTarget(uid int, label string) string {
+	return supervisorLaunchdDomain(uid) + "/" + label
+}
 
 // TransientJobDir is where per-VM supervisor launchd plists are written.
 // /var/run is wiped on reboot, so launchd cannot reload the job and
@@ -31,7 +48,7 @@ func WriteTransientSlotPlist(dir string, job SlotJob) (string, error) {
 	if dir == "" {
 		return "", fmt.Errorf("transient job dir is empty")
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := safepath.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
 	label := fmt.Sprintf("io.darwin-node.slot-%d", job.Slot)
@@ -66,7 +83,7 @@ func WriteTransientSlotPlist(dir string, job SlotJob) (string, error) {
 	b.WriteString("</dict>\n</plist>\n")
 	path := filepath.Join(dir, label+".plist")
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(b.String()), 0o600); err != nil {
+	if err := safepath.WriteFile(tmp, []byte(b.String()), 0o600); err != nil {
 		return "", err
 	}
 	if err := os.Chmod(tmp, 0o600); err != nil {
@@ -101,8 +118,9 @@ func (r *Runtime) installTransientSlot(slot int) error {
 	if err != nil {
 		return err
 	}
+	target := supervisorLaunchdTarget(os.Getuid(), fmt.Sprintf("io.darwin-node.slot-%d", slot))
 	if err := bootstrapSlot(slot, path); err != nil && kickstart(slot) != nil {
-		return err
+		return fmt.Errorf("bootstrap %s: %w", target, err)
 	}
 	return kickstart(slot)
 }

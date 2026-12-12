@@ -37,7 +37,8 @@ to a signed binary. `DARWIN_NODE_BIN` overrides the node path. The
 default for both is `bin/` under the repo root.
 
 ```bash
-./scripts/hw-gate.sh                              # stage 0, then stop at stage 1
+./scripts/hw-gate.sh                              # stage 0, then stop at stage 0B
+./scripts/hw-gate.sh --stage 0b
 ./scripts/hw-gate.sh --stage 1
 ./scripts/hw-gate.sh --stage all --trace /tmp/hw-gate.jsonl
 ```
@@ -54,7 +55,22 @@ A host that is not `darwin/arm64` exits 2 immediately. Stages 1, 2, and
 4, and the older stage 3 checks, are Go skeletons. They skip unless
 `DARWIN_NODE_HW_GATE_EXECUTE=1`, in which case they fail.
 `./scripts/hw-gate.sh` with no arguments runs stage 0 and then exits 2
-at stage 1. Exit 2 is not a full pass.
+at stage 0B. Exit 2 is not a full pass. `--stage 0` does not run 0B.
+`--stage 0b` runs only the unprivileged-daemon checks in
+[hardware-gate.md](hardware-gate.md) under Stage 0B. With no console
+user logged in, score four subtests: non-root agent, supervisor, and
+`com.apple.Virtualization.VirtualMachine` plus a cold boot to Running
+and vsock Adopt in under 45 seconds with no `-25308`,
+`errSecInteractionNotAllowed`, or `AKSError -536870174`; headless
+`saveMachineStateTo` / `restoreMachineStateFrom` as `_darwinnode` with
+a vsock ping in under 3 seconds and a failed cross-UID restore; guest
+egress to a LAN IP through the userspace netstack with no `nehelper`
+Local Network denials; planted relative and absolute symlinks in pod
+volume and workspace directories rejected on re-materialisation and
+teardown, canaries unchanged. If subtests 1 and 2 pass, option (b) is
+final. If subtest 2 fails with `AKSError -536870174` only when the
+console is logged out, record the trace and evaluate GUI-bootstrapped
+supervisors as a fallback.
 
 `./scripts/hw-gate.sh --stage 3` runs
 `TestHW_MultiTenantNetworkIsolation` before those skeletons. A failure

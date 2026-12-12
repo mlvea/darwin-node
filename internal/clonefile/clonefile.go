@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/mlvea/darwin-node/internal/safepath"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -15,7 +17,7 @@ import (
 // A symlink is refused. clonefile(CLONE_NOFOLLOW) would copy the link
 // itself, and the next open would read the other pod's disk.
 func File(src, dst string) error {
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	if err := safepath.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
 	srcInfo, err := os.Lstat(src)
@@ -24,6 +26,9 @@ func File(src, dst string) error {
 	}
 	if srcInfo.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("refusing to copy symlink %s", src)
+	}
+	if dstInfo, lerr := os.Lstat(dst); lerr == nil && dstInfo.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("refusing to copy through symlink %s", dst)
 	}
 	_ = os.Remove(dst)
 	if runtime.GOOS == "darwin" {
@@ -50,7 +55,7 @@ func Dir(src, dst string) error {
 	if !info.IsDir() {
 		return fmt.Errorf("not a directory: %s", src)
 	}
-	if err := os.MkdirAll(dst, info.Mode().Perm()); err != nil {
+	if err := safepath.MkdirAll(dst, info.Mode().Perm()); err != nil {
 		return err
 	}
 	return filepath.Walk(src, func(path string, fi os.FileInfo, werr error) error {
@@ -91,7 +96,7 @@ func copyFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, info.Mode())
+	out, err := safepath.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, info.Mode())
 	if err != nil {
 		return fmt.Errorf("open dst: %w", err)
 	}

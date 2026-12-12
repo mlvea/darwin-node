@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/mlvea/darwin-node/internal/safepath"
 )
 
 // cloneOverlay creates destDir fresh and clones disk.img and aux.img one
@@ -18,7 +20,7 @@ func cloneOverlay(img LocalImage, destDir string, clone func(src, dst string) er
 	if clone == nil {
 		clone = cloneOneFile
 	}
-	if err = os.MkdirAll(filepath.Dir(destDir), 0o700); err != nil {
+	if err = safepath.MkdirAll(filepath.Dir(destDir), 0o700); err != nil {
 		return Overlay{}, err
 	}
 	if err = os.Mkdir(destDir, 0o700); err != nil {
@@ -26,7 +28,7 @@ func cloneOverlay(img LocalImage, destDir string, clone func(src, dst string) er
 	}
 	defer func() {
 		if err != nil {
-			_ = os.RemoveAll(destDir)
+			_ = safepath.RemoveAll(destDir)
 		}
 	}()
 	if err = os.Chmod(destDir, 0o700); err != nil {

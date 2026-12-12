@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"syscall"
+
+	"github.com/mlvea/darwin-node/internal/safepath"
 )
 
 // Proc is a supervisor child that has been detached from this process
@@ -27,7 +29,7 @@ func (p *Proc) Kill() {
 
 func (r *Runtime) spawnSlot(slot int) (*Proc, error) {
 	if r.RunDir != "" {
-		if err := os.MkdirAll(r.RunDir, 0o700); err != nil {
+		if err := safepath.MkdirAll(r.RunDir, 0o700); err != nil {
 			return nil, err
 		}
 	}
@@ -49,10 +51,10 @@ func spawnProcess(binary string, args []string, logPath string) (*Proc, error) {
 	if logPath == "" {
 		return nil, fmt.Errorf("supervisor log path is empty")
 	}
-	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
+	if err := safepath.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
 		return nil, err
 	}
-	logf, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	logf, err := safepath.OpenAppend(logPath, 0o600)
 	if err != nil {
 		return nil, err
 	}

@@ -18,6 +18,11 @@ func TestHWGateScriptDeclaresStagesAndExits(t *testing.T) {
 	text := string(body)
 	for _, needle := range []string{
 		"TestHW_Stage0",
+		"TestHW_Stage0B",
+		"AKSError -536870174",
+		"errSecInteractionNotAllowed",
+		"saveMachineStateTo",
+		"option (b)",
 		"TestHW_Stage1",
 		"TestHW_ClonefileUnderDualSlotIO",
 		"TestHW_Stage2",

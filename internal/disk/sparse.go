@@ -5,8 +5,9 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
+
+	"github.com/mlvea/darwin-node/internal/safepath"
 )
 
 // Options bounds one sparse copy. Zero MaxBytes and Headroom use the defaults.
@@ -60,7 +61,7 @@ func CopySparseContext(ctx context.Context, path string, r io.Reader, sizeBytes 
 	if err := RequireSpace(dir, 0, headroom); err != nil {
 		return err
 	}
-	f, err := os.Create(path)
+	f, err := safepath.Create(path)
 	if err != nil {
 		return err
 	}
