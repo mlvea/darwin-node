@@ -2,7 +2,6 @@ package supervised
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"sync"
 
@@ -159,19 +158,6 @@ func (m *machine) ctrl() *supervisor.Client {
 		return m.sess.Client()
 	}
 	return nil
-}
-
-func (m *machine) pushSnapshot(ctx context.Context, snap netpolicy.Snapshot) error {
-	raw, err := json.Marshal(snap)
-	if err != nil {
-		return err
-	}
-	c := m.ctrl()
-	if c == nil {
-		return errNoCtrl
-	}
-	_, err = c.PushNetPolicy(ctx, raw)
-	return err
 }
 
 var errNoCtrl = errString("netpolicy: no control connection")

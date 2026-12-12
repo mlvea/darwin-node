@@ -20,7 +20,11 @@ existing attach message. It must not read that descriptor while the
 gateway is running. A read would steal datagrams from the gateway. The
 agent process holds kubelet credentials, so it does not parse guest
 Ethernet. `push_net_policy` on `ctrl.sock` installs a `NetPolicySnapshot`
-into `Gateway.Policy` and `Gateway.Cluster`. See
+into `Gateway.Policy` and `Gateway.Cluster`. The hello on that socket
+reports the generation the gateway has already accepted when the
+supervisor advertises `netpolicy`. A snapshot the gateway rejects fails
+the pod. A dropped control connection stops the VM and is retried until
+a snapshot is accepted. See
 [netpolicy-push.md](netpolicy-push.md).
 
 Slot 0 and slot 1 do not share a socketpair, a process, a bridge, or an

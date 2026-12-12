@@ -25,6 +25,12 @@ type Client struct {
 	peerBin   string
 	slot      int
 	hs        Handshake
+
+	// npFloor* is the accepted generation learned from hello or from a
+	// successful push. Guarded by mu.
+	npFloorKnown bool
+	npFloorGen   int64
+	npFloorHash  string
 }
 
 // StartRequest is StartVM. BootID and HMACToken are the fence the agent
@@ -109,7 +115,7 @@ func dialMajor(ctx context.Context, path, binaryVersion string, expectSlot, majo
 		_ = c.Close()
 		return nil, mapErr(ack)
 	}
-	return &Client{
+	out := &Client{
 		conn:      c,
 		raw:       uc,
 		peerMajor: hello.ProtocolMajor,
@@ -117,7 +123,9 @@ func dialMajor(ctx context.Context, path, binaryVersion string, expectSlot, majo
 		peerBin:   hello.BinaryVersion,
 		slot:      hello.Slot,
 		hs:        handshakeFromMessage(hello),
-	}, nil
+	}
+	out.noteNetPolicyFloorFromHello(hello)
+	return out, nil
 }
 
 // Handshake is the supervisor's version-skew report from this dial.

@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -11,7 +10,6 @@ import (
 	"github.com/mlvea/darwin-node/pkg/guest"
 	"github.com/mlvea/darwin-node/pkg/runtime"
 	"github.com/mlvea/darwin-node/pkg/sidecar"
-	"github.com/mlvea/darwin-node/pkg/supervisor"
 	"github.com/mlvea/darwin-node/pkg/volume"
 
 	corev1 "k8s.io/api/core/v1"
@@ -184,8 +182,8 @@ func (e *Engine) fail(rec *podRecord, err error) {
 		e.publishActiveDeadline(rec)
 		return
 	}
-	if errors.Is(err, supervisor.ErrNetPolicyUnsupported) {
-		e.failWith(rec, event.ReasonUserspaceNetPolicyUnsupported, err)
+	if reason, ok := netPolicyPodReason(err); ok {
+		e.failWith(rec, reason, err)
 		return
 	}
 	e.failWith(rec, "Failed", err)
@@ -218,7 +216,7 @@ func (e *Engine) failWith(rec *podRecord, reason string, err error) {
 	// reader that observes Failed must already be able to see the warning.
 	ev := event.ReasonFailed
 	switch reason {
-	case event.ReasonUserspaceNetPolicyUnsupported, ReasonDeadlineExceeded:
+	case event.ReasonUserspaceNetPolicyUnsupported, ReasonUserspaceNetPolicyRejected, ReasonDeadlineExceeded:
 		ev = reason
 	}
 	e.events.Warn(context.Background(), ev, msg)
