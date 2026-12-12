@@ -1,0 +1,30 @@
+# darwin.node/os=macos is the node label that selects this flavor.
+# The tolerations are the ones a default darwin-node publishes.
+# darwin.node/os=macos:NoSchedule is always on. The other three are on
+# unless the process was started with --disable-taint or
+# --allow-nat-workloads. A toleration for a taint the node does not
+# have is harmless.
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata:
+  name: darwin-macos-slot
+spec:
+  nodeLabels:
+    darwin.node/os: macos
+  tolerations:
+    - key: darwin.node/os
+      operator: Equal
+      value: macos
+      effect: NoSchedule
+    - key: darwin.node/macos
+      operator: Equal
+      value: "true"
+      effect: NoSchedule
+    - key: virtual-kubelet.io/provider
+      operator: Equal
+      value: darwin-node
+      effect: NoSchedule
+    - key: darwin.node/nat-only
+      operator: Equal
+      value: "true"
+      effect: NoSchedule

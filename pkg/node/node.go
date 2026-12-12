@@ -49,6 +49,26 @@ type Inventory struct {
 	RuntimeFailed string
 	// CacheFailed is set when the cache directory is not writable.
 	CacheFailed string
+	// CacheRoot is the image cache directory. When it is set, Apply fills
+	// Status.Images and the cache.darwin.node/img-* labels from the
+	// verified images on disk. Empty leaves both alone.
+	CacheRoot string
+	// ShapeBrand is machdep.cpu.brand_string when a probe supplied it.
+	// Empty falls back to Host.CPUModel for darwin.node/cpu-model.
+	ShapeBrand string
+	// ShapeProductVersion is kern.osproductversion, for example "26.0.1".
+	ShapeProductVersion string
+	// SlotCordonReason is non-empty while the version-skew cordon is
+	// holding this node unschedulable. VMSlotsHealthy is then False.
+	SlotCordonReason string
+	// MemLevelSet is true when kern.memorystatus_vm_pressure_level was read.
+	// MemLevel is that value (1 normal, 2 warning, 4 critical).
+	MemLevelSet bool
+	MemLevel    int
+	// CacheUsedSet is true when the image-cache filesystem used fraction
+	// was read. CacheUsed is used/total, from 0 to 1.
+	CacheUsedSet bool
+	CacheUsed    float64
 }
 
 // Capacity returns capacity and allocatable resource lists.
@@ -136,6 +156,8 @@ func Apply(ctx context.Context, n *corev1.Node, inv Inventory) error {
 	for k, v := range Labels(inv) {
 		n.Labels[k] = v
 	}
+	applyShapeLabels(n, inv)
+	applyImageStatus(n, inv)
 	h := inv.Host
 	n.Status.Addresses = []corev1.NodeAddress{
 		{Type: corev1.NodeInternalIP, Address: h.InternalIP},
@@ -233,8 +255,11 @@ func mergeTaints(existing, extra []corev1.Taint) []corev1.Taint {
 	return out
 }
 
-// Conditions builds node conditions from inventory. Memory/disk pressure
-// use simple thresholds against reserved values (host probe can be richer).
+// Conditions builds node conditions from inventory. Memory and disk
+// pressure still trip above 90% used. A read of
+// kern.memorystatus_vm_pressure_level or of the image-cache filesystem
+// against the image GC watermark can also trip them. VMSlotsHealthy
+// follows the version-skew cordon.
 func Conditions(inv Inventory) []corev1.NodeCondition {
 	now := metav1.Now()
 	ready := corev1.ConditionTrue
@@ -258,25 +283,8 @@ func Conditions(inv Inventory) []corev1.NodeCondition {
 		metal = corev1.ConditionFalse
 		metalReason = "GraphicsDisabled"
 	}
-	memPress := corev1.ConditionFalse
-	memReason, memMsg := "HasSufficientMemory", "host memory above reservation"
-	diskPress := corev1.ConditionFalse
-	diskReason, diskMsg := "HasNoDiskPressure", "host disk above reservation"
-	if inv.ProbeFailed != "" {
-		memPress = corev1.ConditionUnknown
-		memReason, memMsg = "ProbeFailed", inv.ProbeFailed
-		diskPress = corev1.ConditionUnknown
-		diskReason, diskMsg = "ProbeFailed", inv.ProbeFailed
-	} else {
-		if inv.Host.MemoryUsedFrac > 0.90 {
-			memPress = corev1.ConditionTrue
-			memReason, memMsg = "MemoryPressure", "host memory used > 90%"
-		}
-		if inv.Host.DiskUsedFrac > 0.90 {
-			diskPress = corev1.ConditionTrue
-			diskReason, diskMsg = "DiskPressure", "host disk used > 90%"
-		}
-	}
+	memPress, memReason, memMsg, diskPress, diskReason, diskMsg := hostPressure(inv)
+	slotSt, slotReason, slotMsg := slotCondition(inv)
 	guest := corev1.ConditionTrue
 	guestReason, guestMsg := "RuntimeReady", string(inv.Cfg.Runtime)+" runtime selected"
 	if inv.RuntimeFailed != "" {
@@ -291,6 +299,7 @@ func Conditions(inv Inventory) []corev1.NodeCondition {
 		cond(corev1.NodeDiskPressure, diskPress, now, diskReason, diskMsg),
 		cond(corev1.NodePIDPressure, corev1.ConditionFalse, now, "HasNoPIDPressure", "pid pressure not applicable"),
 		cond(corev1.NodeNetworkUnavailable, corev1.ConditionFalse, now, "RouteCreated", "host network configured"),
+		cond(ConditionVMSlotsHealthy, slotSt, now, slotReason, slotMsg),
 		cond(corev1.NodeConditionType("VMCapacity"), vmFull, now, vmReason, vmMsg),
 		cond(corev1.NodeConditionType("MetalReady"), metal, now, metalReason, "paravirtualized Metal device"),
 		cond(corev1.NodeConditionType("GuestRuntime"), guest, now, guestReason, guestMsg),

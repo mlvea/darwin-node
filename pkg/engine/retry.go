@@ -15,13 +15,14 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-// Start retries. The delay is bounded. The attempt count is not: a pull,
-// boot, or dial keeps going until it works, the error is permanent, or the
-// pod context is cancelled (delete or shutdown). Image pull and VM boot
-// release the slot before this sleep, so a pod stuck pulling or backing
-// off does not pin a VM. Guest-agent dial keeps the slot: the VM is
-// already running and the Apple cap counts running VMs. Failing the pod
-// would make a ReplicaSet create the next Failed pod. The pod stays
+// Start retries. The delay is bounded. Boot and guest-agent dial keep
+// going until they work, the error is permanent, or the pod context is
+// cancelled (delete or shutdown). Image pull uses the same delay but
+// stops after imagePullMaxAttempts; see retryImagePull. Image pull and
+// VM boot release the slot before this sleep, so a pod stuck pulling or
+// backing off does not pin a VM. Guest-agent dial keeps the slot: the VM
+// is already running and the Apple cap counts running VMs. Failing the
+// pod would make a ReplicaSet create the next Failed pod. The pod stays
 // Pending with reason BackOff.
 const (
 	startRetryInitial = time.Second

@@ -47,8 +47,10 @@ type Metrics struct {
 	Probes        *prometheus.CounterVec
 	ProbeDuration *prometheus.HistogramVec
 
-	mu      sync.Mutex
-	observe func() (vms, pods float64)
+	mu         sync.Mutex
+	observe    func() (vms, pods float64)
+	fair       *fairnessCollectors
+	fairScrape func()
 }
 
 func NewMetrics() *Metrics {
@@ -92,6 +94,7 @@ func NewMetrics() *Metrics {
 		}, []string{"probe"}),
 	}
 	r.MustRegister(m.VMs, m.Pods, m.Pulls, m.PullDuration, m.Boots, m.BootDuration, m.Probes, m.ProbeDuration)
+	m.fair = registerFairness(r)
 	return m
 }
 
@@ -154,7 +157,11 @@ func (m *Metrics) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		m.mu.Lock()
 		fn := m.observe
+		scrape := m.fairScrape
 		m.mu.Unlock()
+		if scrape != nil {
+			scrape()
+		}
 		if fn != nil {
 			vms, pods := fn()
 			m.VMs.Set(vms)

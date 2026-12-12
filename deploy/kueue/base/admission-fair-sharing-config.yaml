@@ -1,0 +1,20 @@
+# Kueue v0.21.0 controller-config fragment. Not a cluster object.
+# Paste admissionFairSharing into the existing Configuration in
+# ConfigMap kueue-system/kueue-manager-config, key
+# controller_manager_config.yaml, then restart kueue-controller-manager.
+# Do not replace that ConfigMap with this file.
+#
+# usageHalfLifeTime is set because an omitted value stays 0s and usage
+# is reset immediately, so ordering does nothing
+# (https://github.com/kubernetes-sigs/kueue/issues/11134).
+# cpu and memory are weighted 0 so a 12-core VM and a 4-core VM each
+# count as one slot.
+apiVersion: config.kueue.x-k8s.io/v1beta2
+kind: Configuration
+admissionFairSharing:
+  usageHalfLifeTime: "2h"
+  usageSamplingInterval: "1m"
+  resourceWeights:
+    darwin.node/vm-slot: 1
+    cpu: 0
+    memory: 0

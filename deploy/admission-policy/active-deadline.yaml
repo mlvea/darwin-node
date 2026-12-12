@@ -1,0 +1,108 @@
+# Optional cluster mirror of the node ceiling in --max-active-deadline.
+#
+# The node agent is authoritative. It defaults and caps the deadline
+# locally and does not write spec.activeDeadlineSeconds. These policies
+# are a reference for clusters that want the same rule before a pod is
+# admitted. Apply the validating policy on its own to reject pods that
+# do not set the field. Apply both to default and cap it. Mutating
+# admission runs before validating admission, so a pod that matches both
+# is patched and then accepted.
+#
+# Both policies match a pod that tolerates darwin.node/os=macos
+# (operator Equal or empty, value macos or empty) or that tolerates the
+# key with operator Exists. Other pods are left alone.
+#
+# ValidatingAdmissionPolicy is admissionregistration.k8s.io/v1 (GA).
+#
+# MutatingAdmissionPolicy is admissionregistration.k8s.io/v1beta1.
+# The feature gate MutatingAdmissionPolicy is off by default in
+# Kubernetes 1.32 and 1.33 (alpha) and on by default from 1.34 (beta).
+# A cluster with the gate off rejects this mutating manifest. The node
+# ceiling still applies. v1 of MutatingAdmissionPolicy is not in the
+# API this repository is built against (Kubernetes 1.35).
+#
+# 5400 seconds is 90 minutes, the node flag's default. CI parses this
+# file. It has not been applied to a live API server.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: darwin-node-active-deadline
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: tolerates-darwin-macos
+      expression: |
+        has(object.spec.tolerations) && object.spec.tolerations.exists(t,
+          t.key == 'darwin.node/os'
+          && (!has(t.effect) || t.effect == '' || t.effect == 'NoSchedule')
+          && (
+            t.operator == 'Exists'
+            || (
+              (!has(t.operator) || t.operator == '' || t.operator == 'Equal')
+              && (!has(t.value) || t.value == '' || t.value == 'macos')
+            )
+          ))
+  validations:
+    - expression: |
+        has(object.spec.activeDeadlineSeconds)
+        && object.spec.activeDeadlineSeconds >= 0
+        && object.spec.activeDeadlineSeconds <= 5400
+      message: "spec.activeDeadlineSeconds must be set and at most 5400 (90 minutes) for pods that tolerate darwin.node/os=macos"
+      reason: Invalid
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: darwin-node-active-deadline
+spec:
+  policyName: darwin-node-active-deadline
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1beta1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: darwin-node-active-deadline
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: tolerates-darwin-macos
+      expression: |
+        has(object.spec.tolerations) && object.spec.tolerations.exists(t,
+          t.key == 'darwin.node/os'
+          && (!has(t.effect) || t.effect == '' || t.effect == 'NoSchedule')
+          && (
+            t.operator == 'Exists'
+            || (
+              (!has(t.operator) || t.operator == '' || t.operator == 'Equal')
+              && (!has(t.value) || t.value == '' || t.value == 'macos')
+            )
+          ))
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: |
+          !has(object.spec.activeDeadlineSeconds) ? [
+            JSONPatch{op: "add", path: "/spec/activeDeadlineSeconds", value: 5400}
+          ] : object.spec.activeDeadlineSeconds > 5400 ? [
+            JSONPatch{op: "replace", path: "/spec/activeDeadlineSeconds", value: 5400}
+          ] : []
+---
+apiVersion: admissionregistration.k8s.io/v1beta1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: darwin-node-active-deadline
+spec:
+  policyName: darwin-node-active-deadline

@@ -222,16 +222,22 @@ tab and choose **Report a vulnerability**.
   endpointslices, and network policies is allowed. `Forbidden` or
   `Unauthorized` emits `NetPolicyRBAC` once and leaves gateways on the
   built-in default deny. A supervisor that omits capability `netpolicy`
-  fails closed: a new pod is refused before `StartVM` (slot released,
-  node not cordoned); a VM already running is held without `StopVM`
-  and the node is cordoned `SupervisorVersionSkew` /
-  `UserspaceNetPolicyUnsupported`. NAT does not compile, push, or
-  check the capability. See
+  fails closed. A new pod is `Failed` with reason
+  `UserspaceNetPolicyUnsupported` before `StartVM`: no VM is booted,
+  the slot is released, the node is not cordoned, and the pod does not
+  stay `Pending` with reason `BackOff`. A VM already running is held
+  without `StopVM` and the node is cordoned `SupervisorVersionSkew` /
+  `UserspaceNetPolicyUnsupported`. A snapshot push that fails for any
+  other reason, after `StartVM`, stops the VM and the engine retries
+  the boot. NAT does not compile, push, or check the capability. See
   [docs/netpolicy-push.md](docs/netpolicy-push.md).
 - `--vm-network` defaults to `nat` (`VZNATNetworkDeviceAttachment`).
   `--vm-network=userspace` or `DARWIN_NODE_VM_NETWORK=userspace` runs a
   per-slot gVisor egress gateway inside that slot's
-  `darwin-node --role=supervisor` and requires `--vm-supervisor=on`.
+  `darwin-node --role=supervisor`. `CheckStartup` requires
+  `--vm-supervisor=on` on the agent role. That is the only rejected
+  combination. The supervisor role accepts `userspace` on its own.
+  `--vm-network` is not `--network-mode` or `DARWIN_NODE_NETWORK_MODE`.
   DHCP offers `100.64.0.2`. Gateway and DNS are `100.64.0.1`. ICMP is
   not forwarded. IPv4 fragments are dropped. Hard denies, which an
   allow CIDR does not lift, are loopback (`127.0.0.0/8`, `::1`),
@@ -245,11 +251,21 @@ tab and choose **Report a vulnerability**.
   does not finish in 30s is reset. The node agent receives a dup of
   the NIC descriptor on the existing attach message and must not read
   it while the gateway runs. A read would steal datagrams from the
-  gateway, and the agent process holds kubelet credentials. The static
-  plists in `deploy/launchd` do not pass `--vm-network=userspace`.
-  The agent appends that argument only when it spawns a supervisor
-  with userspace on, because launchd does not inherit the agent
-  environment. Building requires Go 1.26.3. gVisor
+  gateway, and the agent process holds kubelet credentials.
+  `deploy/launchd/io.darwin-node.node.plist` passes `--vm-network`
+  `nat`. Change that string to `userspace` and also set
+  `--vm-supervisor=on` plus a run directory. Do not set
+  `DARWIN_NODE_VM_NETWORK` in that plist while the flag is present: an
+  explicit flag wins. The historical slot plists also pass `nat`. Do
+  not install them. A supervised agent removes those jobs.
+  `hack/dev-standalone.sh` passes `--vm-network=nat`. The agent appends
+  `--vm-network=userspace` only when it spawns a supervisor with
+  userspace on, because launchd does not inherit the agent environment.
+  On `nat` that command does not append the flag. The Helm chart does
+  not run the agent and renders no process arguments, so there is no
+  value for this flag. See
+  [docs/vm-network-opt-in.md](docs/vm-network-opt-in.md). Building
+  requires Go 1.26.3. gVisor
   (`gvisor.dev/gvisor`) is Apache-2.0 and is recorded in
   [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES). Linux tests apply a
   pushed snapshot on a fake guest. They do not attach
