@@ -38,6 +38,14 @@ imagePolicy:
   mountPath: /etc/darwin-node/image-policy.yaml
   policy: ""
 
+# Flags the operator passes to the Mac agent (launchd). This chart does
+# not run the agent. ring is darwin.node/rollout-ring: canary, early,
+# stable, or empty (label unset). hostConfigInterval is
+# --host-config-interval, a Go duration. The default recompute is 5m.
+rollout:
+  ring: ""
+  hostConfigInterval: 5m
+
 rbac:
   # node: authenticate as system:node:<nodename> in group system:nodes.
   # The Node authorizer and NodeRestriction then scope Secret, ConfigMap,

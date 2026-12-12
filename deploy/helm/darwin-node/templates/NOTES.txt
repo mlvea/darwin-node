@@ -1,3 +1,7 @@
+{{- $ring := .Values.rollout.ring -}}
+{{- if and $ring (not (or (eq $ring "canary") (eq $ring "early") (eq $ring "stable"))) -}}
+{{- fail "rollout.ring must be empty, canary, early, or stable" -}}
+{{- end -}}
 darwin-node identity: {{ .Values.rbac.identity }}
 
 Preferred: a client certificate (or other credential) whose username is
@@ -32,3 +36,15 @@ The node agent is not a pod in this cluster. Copy policy.yaml to
 {{ .Values.imagePolicy.mountPath }} on the Mac and start darwin-node with
 --image-policy {{ .Values.imagePolicy.mountPath }}.
 {{ end }}
+Host-config fingerprint (launchd, not this chart):
+  --host-config-interval={{ .Values.rollout.hostConfigInterval }}
+{{- if .Values.rollout.ring }}
+  --rollout-ring={{ .Values.rollout.ring }}
+{{- else }}
+  --rollout-ring is unset, so darwin.node/rollout-ring is not published.
+{{- end }}
+Gate canary promotion on node condition HostConfigCurrent=True and on
+darwin_node_supervisor_adopt_failures_total. See
+docs/host-config-fingerprint.md. No extra RBAC: nodes get, list, watch,
+and patch are already granted for a ServiceAccount, and the node
+identity uses the Node authorizer.

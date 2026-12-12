@@ -67,6 +67,8 @@ func (m *machine) serveInProcess(ctx context.Context) error {
 	m.ln = ln
 	m.agentReady = true
 	m.bindGenLocked()
+	agent := h
+	g.agent = &agent
 	g.wg.Add(1)
 	m.mu.Unlock()
 	go m.acceptLoop(ctx, ln, h, g)

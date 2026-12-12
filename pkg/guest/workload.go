@@ -176,6 +176,12 @@ func ReportProcessExit(ctx context.Context, h *Handler, waitErr error, timeout t
 		// again if this did not run; a second delete is success.
 		_ = h.releaseJobKeychain()
 		h.Init()
+		// Handler.Close must release this wait. The in-process SimVZ
+		// guest uses a background context, so a stopped VM would
+		// otherwise sit here for the full send timeout.
+		var stop func()
+		ctx, stop = bindExitContext(ctx, h)
+		defer stop()
 		done := h.live.publishExitWait(ExitReport{ExitCode: &code, Reason: reason})
 		waitExitDelivered(ctx, done, timeout, h.live.closeExitConns)
 	}
@@ -184,9 +190,32 @@ func ReportProcessExit(ctx context.Context, h *Handler, waitErr error, timeout t
 	}
 }
 
+// bindExitContext cancels the returned context when the handler stops
+// serving. The returned stop function cancels it as well. A nil handler
+// returns ctx unchanged.
+func bindExitContext(ctx context.Context, h *Handler) (context.Context, func()) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if h == nil || h.live == nil || h.live.shut == nil {
+		return ctx, func() {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	go func() {
+		select {
+		case <-h.live.shut:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
+}
+
 // waitExitDelivered returns when done is closed, ctx ends, or timeout
-// elapses. After a timeout or cancellation it closes live connections so a
-// write blocked on a dead host returns, then waits at most timeout more.
+// elapses. After a timeout it closes live connections so a write blocked
+// on a dead host returns, then waits at most timeout more. A cancelled
+// context ends that grace too: handler shutdown must not sit out the
+// send timeout.
 func waitExitDelivered(ctx context.Context, done <-chan struct{}, timeout time.Duration, unblock func() int) {
 	if done == nil {
 		return
@@ -205,6 +234,7 @@ func waitExitDelivered(ctx context.Context, done <-chan struct{}, timeout time.D
 		select {
 		case <-done:
 		case <-grace.C:
+		case <-ctx.Done():
 		}
 	}
 }

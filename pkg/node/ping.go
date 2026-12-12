@@ -169,6 +169,11 @@ func (p *StatusProvider) NotifyNodeStatus(ctx context.Context, cb func(*corev1.N
 			case <-t.C:
 				_ = p.Ping(ctx)
 				send()
+			case <-hostConfigKick:
+				// The fingerprint is already in memory. Do not ping the
+				// host here: that probe is on the 15s ticker, and a slow
+				// ping would delay publishing HostConfigCurrent.
+				send()
 			}
 		}
 	}()
@@ -213,6 +218,7 @@ func (p *StatusProvider) nodeSnapshot() *corev1.Node {
 	if skew != nil {
 		skew.Apply(n)
 	}
+	publishHostConfig(p, n)
 	p.mu.Lock()
 	p.conds = append([]corev1.NodeCondition(nil), n.Status.Conditions...)
 	p.mu.Unlock()

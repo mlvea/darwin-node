@@ -64,6 +64,10 @@ func buildCommand(start starter) (*cobra.Command, *dnconfig.Config, *shutdownGat
 	if err := vmnet.MergeEnv(); err != nil {
 		return nil, nil, nil, err
 	}
+	roll := dnconfig.DefaultRollout()
+	if err := roll.MergeEnv(); err != nil {
+		return nil, nil, nil, err
+	}
 	var standalone bool
 	gate := newShutdownGate()
 
@@ -81,8 +85,11 @@ func buildCommand(start starter) (*cobra.Command, *dnconfig.Config, *shutdownGat
 			if err := dnconfig.CheckStartup(&vmnet, sup); err != nil {
 				return err
 			}
+			if err := roll.Validate(); err != nil {
+				return err
+			}
 			observability.SetupSlog(cfg.LogLevel)
-			ctx := dnconfig.WithVMNetwork(dnconfig.WithSupervisor(cmd.Context(), sup), vmnet)
+			ctx := dnconfig.WithRollout(dnconfig.WithVMNetwork(dnconfig.WithSupervisor(cmd.Context(), sup), vmnet), roll)
 			if sup.Role == dnconfig.RoleSupervisor {
 				return runSupervisor(ctx, cfg, sup)
 			}
@@ -134,6 +141,7 @@ func buildCommand(start starter) (*cobra.Command, *dnconfig.Config, *shutdownGat
 	registerHardwareFlags(cmd, &cfg)
 	registerSupervisorFlags(cmd, &sup)
 	registerVMNetworkFlags(cmd, &vmnet)
+	registerRolloutFlags(cmd, &roll)
 	registerActiveDeadlineFlags(cmd)
 
 	cmd.AddCommand(cmdDebugDump(&cfg))

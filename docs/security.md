@@ -6,6 +6,10 @@
 - Entitlements: `com.apple.security.virtualization` (required),
   `com.apple.vm.networking` (bridged only), network client/server.
 - Codesign every build you run. Unsigned VZ processes fail at VM start.
+- The host-config fingerprint (`darwin.node/config-hash`, condition
+  `HostConfigCurrent`) covers reconcilable host state and excludes node
+  name, serial, addresses, certificates, tokens, and pull secrets. See
+  [host-config-fingerprint.md](host-config-fingerprint.md).
 - Cluster mode will not start a plaintext kubelet HTTP server. Set
   `APISERVER_CERT_LOCATION` and `APISERVER_KEY_LOCATION` (server cert/key).
   `--standalone` does not serve exec/logs and does not need those files.

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -114,9 +115,33 @@ func renderChartFile(t *testing.T, name string, vals map[string]any) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tmpl, err := template.New(filepath.Base(name)).Funcs(template.FuncMap{
-		// NOTES.txt calls sprig join only for the serviceaccount identity.
-		// Go's parser still requires the function to exist.
+	out, err := executeChartFile(name, b, vals)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func executeChartFile(name string, b []byte, vals map[string]any) (string, error) {
+	tmpl, err := template.New(filepath.Base(name)).Funcs(chartTemplateFuncs()).Parse(string(b))
+	if err != nil {
+		return "", err
+	}
+	var buf bytes.Buffer
+	if err := tmpl.Execute(&buf, chartCase{
+		Values:  vals,
+		Release: map[string]string{"Namespace": "darwin-system"},
+	}); err != nil {
+		return "", err
+	}
+	return buf.String(), nil
+}
+
+func chartTemplateFuncs() template.FuncMap {
+	return template.FuncMap{
+		// NOTES.txt calls sprig join only for the serviceaccount identity,
+		// and sprig fail for an unknown rollout ring. Go's parser still
+		// requires the functions to exist.
 		"join": func(sep string, v any) (string, error) {
 			items, ok := v.([]any)
 			if !ok {
@@ -128,16 +153,8 @@ func renderChartFile(t *testing.T, name string, vals map[string]any) string {
 			}
 			return strings.Join(parts, sep), nil
 		},
-	}).Parse(string(b))
-	if err != nil {
-		t.Fatal(err)
+		"fail": func(msg string) (string, error) {
+			return "", errors.New(msg)
+		},
 	}
-	var buf bytes.Buffer
-	if err := tmpl.Execute(&buf, chartCase{
-		Values:  vals,
-		Release: map[string]string{"Namespace": "darwin-system"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	return buf.String()
 }

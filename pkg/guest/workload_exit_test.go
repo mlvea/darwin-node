@@ -5,6 +5,8 @@ import (
 	"context"
 	"io"
 	"net"
+	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -181,4 +183,72 @@ func TestWorkloadExitHostUnreachableStillHalts(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("dead host connection hung the halt: took %s", elapsed)
 	}
+}
+
+func TestWaitExitDeliveredContextSkipsGrace(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	finished := make(chan struct{})
+	go func() {
+		waitExitDelivered(ctx, done, time.Hour, func() int { return 1 })
+		close(finished)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	select {
+	case <-finished:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("cancelled context waited out the exit grace")
+	}
+}
+
+func TestLaunchWorkloadCloseReleasesExitWait(t *testing.T) {
+	leakcheck.Check(t)
+	a, b := net.Pipe()
+	gate := newGateConn(a)
+	h := &Handler{Token: "secret", AgentVersion: "test"}
+	h.Init()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = Serve(ctx, gate, *h) }()
+
+	dialCtx, dialCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer dialCancel()
+	cli, err := Dial(dialCtx, b, "secret", "host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close()
+	gate.block.Store(true)
+
+	if err := h.launchWorkload(WorkloadReq{Argv: []string{"/bin/sh", "-c", "exit 0"}}); err != nil {
+		t.Fatal(err)
+	}
+	waitForStack(t, "waitExitDelivered", true, 2*time.Second)
+	h.Close()
+	waitForStack(t, "waitExitDelivered", false, 500*time.Millisecond)
+}
+
+func waitForStack(t *testing.T, needle string, want bool, budget time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(budget)
+	for {
+		got := strings.Contains(allStacksForTest(), needle)
+		if got == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			if want {
+				t.Fatalf("stack never contained %s", needle)
+			}
+			t.Fatalf("stack still contains %s", needle)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func allStacksForTest() string {
+	buf := make([]byte, 1<<20)
+	n := runtime.Stack(buf, true)
+	return string(buf[:n])
 }
