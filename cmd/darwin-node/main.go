@@ -82,6 +82,7 @@ func buildCommand(start starter) (*cobra.Command, *dnconfig.Config, *shutdownGat
 				return err
 			}
 			observability.SetupSlog(cfg.LogLevel)
+			noteVMNetworkStartup(vmnet)
 			ctx := dnconfig.WithVMNetwork(dnconfig.WithSupervisor(cmd.Context(), sup), vmnet)
 			if sup.Role == dnconfig.RoleSupervisor {
 				return runSupervisor(ctx, cfg, sup)

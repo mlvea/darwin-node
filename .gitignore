@@ -48,6 +48,9 @@ kubeconfig
 /issues/
 /web/
 
+# Hardware netbench output. See docs/netbench.md.
+/hack/bench/netbench-result.json
+
 # Local debug dumps (`darwin-node debug-dump`)
 /debug-snapshot.json
 /debug.html

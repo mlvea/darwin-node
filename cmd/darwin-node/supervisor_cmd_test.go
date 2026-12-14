@@ -21,6 +21,7 @@ func TestVMSupervisorDefaultsOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cmd.SetArgs([]string{"--vm-network=nat"})
 	cmd.SetOut(io.Discard)
 	cmd.SetErr(io.Discard)
 	cmd.SilenceUsage = true
@@ -45,7 +46,7 @@ func TestVMSupervisorFlagBeatsEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd.SetArgs([]string{"--vm-supervisor=off"})
+	cmd.SetArgs([]string{"--vm-supervisor=off", "--vm-network=nat"})
 	cmd.SetOut(io.Discard)
 	cmd.SetErr(io.Discard)
 	cmd.SilenceUsage = true
@@ -134,4 +135,5 @@ func clearSupervisorEnv(t *testing.T) {
 	t.Setenv("DARWIN_NODE_VM_SUPERVISOR_DEADMAN", "")
 	t.Setenv("DARWIN_NODE_VM_SUPERVISOR_SPAWN", "")
 	t.Setenv("DARWIN_NODE_VM_NETWORK", "")
+	t.Setenv("DARWIN_NODE_VM_NET_MTU", "")
 }

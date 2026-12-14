@@ -203,5 +203,29 @@ func newStack(ep *linkEP, gatewayIP net.IP, prefix int) (*stack.Stack, error) {
 		s.Destroy()
 		return nil, errors.New(err.String())
 	}
+	if err := configureTCP(s); err != nil {
+		s.Destroy()
+		return nil, err
+	}
 	return s, nil
+}
+
+func configureTCP(s *stack.Stack) error {
+	send := tcpip.TCPSendBufferSizeRangeOption{Min: tcpBufMin, Default: tcpBufDef, Max: tcpBufMax}
+	if err := s.SetTransportProtocolOption(tcp.ProtocolNumber, &send); err != nil {
+		return errors.New(err.String())
+	}
+	recv := tcpip.TCPReceiveBufferSizeRangeOption{Min: tcpBufMin, Default: tcpBufDef, Max: tcpBufMax}
+	if err := s.SetTransportProtocolOption(tcp.ProtocolNumber, &recv); err != nil {
+		return errors.New(err.String())
+	}
+	sack := tcpip.TCPSACKEnabled(true)
+	if err := s.SetTransportProtocolOption(tcp.ProtocolNumber, &sack); err != nil {
+		return errors.New(err.String())
+	}
+	moderate := tcpip.TCPModerateReceiveBufferOption(true)
+	if err := s.SetTransportProtocolOption(tcp.ProtocolNumber, &moderate); err != nil {
+		return errors.New(err.String())
+	}
+	return nil
 }

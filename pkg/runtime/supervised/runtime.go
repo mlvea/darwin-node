@@ -30,8 +30,12 @@ type Options struct {
 	LogLevel  string
 	// UserspaceNetwork appends --vm-network=userspace to the supervisor
 	// command. Launchd does not inherit the agent environment, so the
-	// flag has to be an argument. Empty leaves the supervisor on NAT.
+	// flag has to be an argument. False leaves the supervisor on its
+	// own default, which is userspace.
 	UserspaceNetwork bool
+	// NetMTU is passed as --vm-net-mtu when UserspaceNetwork is set.
+	// Zero means 1500.
+	NetMTU int
 	// StateDir is the persistent pod root, usually <cache>/pods.
 	// Recover reads <StateDir>/<uid>/started and does not dial when
 	// every recorded host boot differs from this one. Empty leaves
@@ -228,7 +232,15 @@ func (r *Runtime) supervisorArgs(slot int) []string {
 		"--log-level=" + level,
 	}
 	if r.UserspaceNetwork {
-		args = append(args, "--vm-network=userspace")
+		mtu := r.NetMTU
+		if mtu <= 0 {
+			mtu = 1500
+		}
+		args = append(args, "--vm-network=userspace", fmt.Sprintf("--vm-net-mtu=%d", mtu))
+	} else {
+		// The process default is userspace. A NAT agent has to say so,
+		// or the child starts the gateway.
+		args = append(args, "--vm-network=nat")
 	}
 	return args
 }

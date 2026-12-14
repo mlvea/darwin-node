@@ -48,39 +48,44 @@ func argValue(text, flag string) (string, bool) {
 	return rest[:close], true
 }
 
-func TestLaunchdVMNetworkDefaultsNAT(t *testing.T) {
+func TestLaunchdNodePlistStillNATUntilPrivilegePR(t *testing.T) {
+	// deploy/launchd/io.darwin-node.node.plist is also edited by the
+	// unprivileged-daemon change (UserName, SessionCreate). Flipping its
+	// --vm-network value here would conflict, so the installed agent stays
+	// on the deprecated attachment until that change lands. The slot
+	// plists and the dev script already pass userspace.
 	node := readText(t, repoPath(t, "deploy", "launchd", "io.darwin-node.node.plist"))
 	got, ok := argValue(node, "--vm-network")
 	if !ok {
 		t.Fatal("node plist does not pass --vm-network")
 	}
 	if got != "nat" {
-		t.Fatalf("node --vm-network %q, want nat", got)
+		t.Fatalf("node --vm-network %q, want nat until the privilege plist change lands", got)
 	}
-	if v, ok := argValue(node, "--vm-supervisor"); ok && v == "on" {
-		t.Fatal("node plist turned supervisors on; nat stays the default without that")
-	}
-	if strings.Contains(node, "<string>--vm-supervisor=on</string>") {
-		t.Fatal("node plist turned supervisors on; nat stays the default without that")
-	}
+}
+
+func TestLaunchdSlotPlistsUserspace(t *testing.T) {
 	for _, slot := range []string{"0", "1"} {
 		text := readText(t, repoPath(t, "deploy", "launchd", "io.darwin-node.slot-"+slot+".plist"))
 		got, ok := argValue(text, "--vm-network")
 		if !ok {
 			t.Fatalf("slot %s plist does not pass --vm-network", slot)
 		}
-		if got != "nat" {
-			t.Fatalf("slot %s --vm-network %q, want nat", slot, got)
+		if got != "userspace" {
+			t.Fatalf("slot %s --vm-network %q, want userspace", slot, got)
 		}
 	}
 }
 
-func TestDevStandalonePassesVMNetworkNAT(t *testing.T) {
+func TestDevStandalonePassesUserspace(t *testing.T) {
 	text := readText(t, repoPath(t, "hack", "dev-standalone.sh"))
-	if !strings.Contains(text, "--vm-network=nat") {
-		t.Fatal("dev-standalone.sh does not pass --vm-network=nat")
+	if !strings.Contains(text, "--vm-network=userspace") {
+		t.Fatal("dev-standalone.sh does not pass --vm-network=userspace")
 	}
-	if strings.Contains(text, "--vm-network=userspace") {
-		t.Fatal("dev-standalone.sh opts into userspace")
+	if !strings.Contains(text, "--vm-supervisor=on") {
+		t.Fatal("dev-standalone.sh does not pass --vm-supervisor=on")
+	}
+	if strings.Contains(text, "--vm-network=nat") {
+		t.Fatal("dev-standalone.sh still passes --vm-network=nat")
 	}
 }

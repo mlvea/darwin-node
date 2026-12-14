@@ -82,4 +82,10 @@ const (
 	// ReasonNetPolicyRBAC is the one-shot warning when list/watch of
 	// the snapshot inputs is forbidden. Gateways stay default-deny.
 	ReasonNetPolicyRBAC = "NetPolicyRBAC"
+	// ReasonVMNetworkNATDeprecated is logged at startup and recorded on
+	// the Node when --vm-network=nat is still selected.
+	ReasonVMNetworkNATDeprecated = "VMNetworkNATDeprecated"
+	// ReasonPodFinalizeFailed is a grace-0 API delete that failed after
+	// the VM had already stopped. The engine Delete still succeeds.
+	ReasonPodFinalizeFailed = "PodFinalizeFailed"
 )

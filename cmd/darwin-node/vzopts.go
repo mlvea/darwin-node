@@ -17,5 +17,6 @@ func vzRuntimeOptions(cfg dnconfig.Config, fileHandleNetwork bool) runtime.Optio
 		SerialConsole:     cfg.SerialConsole,
 		FileHandleNetwork: fileHandleNetwork,
 		VZTraceOut:        cfg.VZTraceOut,
+		NetMTU:            startupNetMTU(),
 	}
 }

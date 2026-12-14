@@ -191,7 +191,7 @@ func TestDHCPStableLeaseAcrossFreshMACs(t *testing.T) {
 			t.Fatalf("slot %d", i)
 		}
 		body := dhcpDiscoverBody(mac, uint32(i)+1)
-		reply := dhcpReply(body, mac, GuestIP, GatewayIP, GatewayMAC)
+		reply := dhcpReply(body, mac, GuestIP, GatewayIP, GatewayMAC, MTU)
 		fr, err := ParseFrame(reply)
 		if err != nil {
 			t.Fatal(err)

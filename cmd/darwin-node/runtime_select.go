@@ -16,6 +16,7 @@ func runtimeFor(ctx context.Context, cfg dnconfig.Config) (runtime.Runtime, erro
 	if !sup.Enabled() {
 		return newRuntime(cfg)
 	}
+	net := dnconfig.VMNetworkFrom(ctx)
 	return supervised.New(supervised.Options{
 		RunDir:           sup.RunDir,
 		Spawn:            sup.Spawn,
@@ -24,6 +25,7 @@ func runtimeFor(ctx context.Context, cfg dnconfig.Config) (runtime.Runtime, erro
 		Deadman:          sup.Deadman,
 		Slots:            cfg.MaxVMs,
 		LogLevel:         cfg.LogLevel,
-		UserspaceNetwork: dnconfig.VMNetworkFrom(ctx).Userspace(),
+		UserspaceNetwork: net.Userspace(),
+		NetMTU:           net.MTU,
 	}), nil
 }

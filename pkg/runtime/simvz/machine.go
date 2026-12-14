@@ -59,6 +59,7 @@ type Runtime struct {
 	// gateway default.
 	userspace bool
 	usDial    netgw.Dialer
+	netMTU    int
 }
 
 // New builds a simulator. A nil clock is the wall clock. See Options.

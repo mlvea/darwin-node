@@ -113,6 +113,10 @@ type Engine struct {
 
 	// guestSamples remembers Adopt RNG samples accepted on this node.
 	guestSamples *adoptSamples
+
+	// finalizer removes the API pod after a confirmed VM stop.
+	// Nil in standalone and in tests that do not install a client.
+	finalizer PodFinalizer
 }
 
 // defaultCloseTimeout bounds Close when Create, Start, Stop, or RemovePod
