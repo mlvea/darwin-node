@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"runtime"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -162,12 +163,20 @@ func netConnPair(t *testing.T) (net.Conn, net.Conn) {
 
 func countFDs(t *testing.T) int {
 	t.Helper()
-	entries, err := os.ReadDir("/proc/self/fd")
-	if err != nil {
-		entries, err = os.ReadDir("/dev/fd")
+	// Readdirnames, not ReadDir. On Darwin, ReadDir fstatat's each
+	// /dev/fd entry and that stat fails with EBADF.
+	path := "/proc/self/fd"
+	if runtime.GOOS == "darwin" {
+		path = "/dev/fd"
 	}
+	f, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return len(entries)
+	names, err := f.Readdirnames(-1)
+	_ = f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(names)
 }
