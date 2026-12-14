@@ -358,6 +358,7 @@ func (e *Engine) Delete(ctx context.Context, namespace, name string, grace int64
 	applyStopPhaseLocked(rec, grace)
 	rec.ready = false
 	uid := string(rec.pod.UID)
+	machine := rec.machine
 	// Cancel before waiting so a start blocked in Create, Start, or Dial
 	// can return. The slot stays held across that wait: teardown used to
 	// release it while start was still inside Runtime.Create, and the next
@@ -378,6 +379,14 @@ func (e *Engine) Delete(ctx context.Context, namespace, name string, grace int64
 
 	e.events.Normal(ctx, event.ReasonKilling, "stopping macOS VM")
 	e.teardown(ctx, rec, grace, true) // preStop, Shutdown, Stop — RemoveAll only after Stop returns
+	// The API delete is grace 0 with the UID of the pod we stopped.
+	// A recreated pod of the same name has a different UID and is left
+	// alone. NotFound and Conflict are success. Any other API error is
+	// a warning: failing Delete would retry Stop on a VM that is already
+	// stopped.
+	if vmStopped(machine) {
+		e.fastFinalize(ctx, namespace, name, uid)
+	}
 	// Exit 0 commits. A kill or a non-zero exit leaves the previous store.
 	// The pod directory is removed only after that decision. A version-skew
 	// hold still has a live VM on that disk, so the directory stays until

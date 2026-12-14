@@ -122,7 +122,7 @@ func (r *Runtime) Create(ctx context.Context, spec types.VMSpec) (_ runtime.Mach
 	// The platform config retains the Objective-C identifier. Keep the
 	// Go wrapper alive until that copy has happened.
 	goruntime.KeepAlive(ident)
-	m := &machine{id: spec.ID, spec: spec, vm: vm, token: spec.AgentToken, console: cons, serialLog: logPump, nic: nic, boot: boot, trace: r.trace, userspace: r.userspace}
+	m := &machine{id: spec.ID, spec: spec, vm: vm, token: spec.AgentToken, console: cons, serialLog: logPump, nic: nic, boot: boot, trace: r.trace, userspace: r.userspace, netMTU: r.Opts.NetMTU}
 	nic = nil
 	return m, nil
 }
@@ -193,6 +193,7 @@ type machine struct {
 	boot      vmidentity.Boot
 	trace     *Trace
 	userspace bool
+	netMTU    int
 	gwClose   func() error
 }
 
@@ -484,10 +485,17 @@ func attachNetwork(cfg *vz.VirtualMachineConfiguration, spec types.VMSpec, opts 
 	var err error
 	if userspace || opts.FileHandleNetwork {
 		snd, rcv := 256*1024, 1024*1024
+		mtu := 0
 		if userspace {
-			snd, rcv = netgw.SocketBuf, netgw.SocketBuf
+			mtu = opts.NetMTU
+			if mtu <= 0 {
+				mtu = netgw.MTU
+			}
+			// SO_RCVBUF is twice SO_SNDBUF. The framework drops frames
+			// when the receive buffer is smaller than that.
+			snd, rcv = netgw.BufferSizes(mtu)
 		}
-		nic, attachment, err = newFileHandleAttachment(snd, rcv)
+		nic, attachment, err = newFileHandleAttachment(snd, rcv, mtu)
 	} else if spec.NetworkMode == types.NetworkBridged && spec.BridgeDevice != "" {
 		var found vz.BridgedNetwork
 		for _, b := range vz.NetworkInterfaces() {

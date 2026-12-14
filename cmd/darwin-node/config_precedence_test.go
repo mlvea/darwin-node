@@ -258,6 +258,8 @@ func resolveForTest(t *testing.T, env map[string]string, args []string) (dnconfi
 	t.Helper()
 	t.Setenv("DARWIN_NODE_SSH_PASSWORD", "")
 	t.Setenv("VZ_SSH_PASSWORD", "")
+	t.Setenv("DARWIN_NODE_VM_NETWORK", "")
+	t.Setenv("DARWIN_NODE_VM_NET_MTU", "")
 	for k, v := range env {
 		t.Setenv(k, v)
 	}
@@ -266,6 +268,9 @@ func resolveForTest(t *testing.T, env map[string]string, args []string) (dnconfi
 	})
 	if err != nil {
 		return dnconfig.Config{}, err
+	}
+	if !argsMentionVMNetwork(args) && !strings.EqualFold(strings.TrimSpace(env["DARWIN_NODE_VM_NETWORK"]), "userspace") {
+		args = append(append([]string{}, args...), "--vm-network=nat")
 	}
 	cmd.SetArgs(args)
 	cmd.SetOut(io.Discard)
@@ -276,6 +281,15 @@ func resolveForTest(t *testing.T, env map[string]string, args []string) (dnconfi
 		return *cfg, err
 	}
 	return *cfg, nil
+}
+
+func argsMentionVMNetwork(args []string) bool {
+	for _, a := range args {
+		if strings.Contains(a, "vm-network") {
+			return true
+		}
+	}
+	return false
 }
 
 func assertQty(t *testing.T, name string, got resource.Quantity, want string) {

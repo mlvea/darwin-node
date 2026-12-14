@@ -3,10 +3,14 @@ package netgw
 import "net"
 
 const (
-	// SocketBuf is the SO_SNDBUF and SO_RCVBUF requested for the userspace
-	// socketpair. The kernel may clamp it. Four mebibytes is the
-	// attachment size from the Q16 design.
+	// SocketBuf is the minimum SO_SNDBUF for a userspace socketpair.
+	// The kernel may clamp it. Four mebibytes is the floor from the
+	// Q16 design; BufferSizes raises it when 64 frames need more.
 	SocketBuf = 4 << 20
+
+	// EthernetHeaderBytes is the header in front of an MTU-sized
+	// payload on the socketpair. VLAN tags are not included.
+	EthernetHeaderBytes = 14
 
 	// MTU is the Ethernet payload limit presented to the guest.
 	MTU = 1500
@@ -38,7 +42,37 @@ const (
 	tcpRST = 0x04
 	tcpPSH = 0x08
 	tcpACK = 0x10
+
+	// tcpBufMin, tcpBufDef, and tcpBufMax are the gVisor TCP window
+	// range. The max is a 2.5 Gbit/s bandwidth-delay product at about
+	// 50ms. Window scaling is on when the max is at least 65536; gVisor
+	// has no separate switch for it.
+	tcpBufMin = 4 << 10
+	tcpBufDef = 1 << 20
+	tcpBufMax = 16 << 20
 )
+
+// BufferSizes is SO_SNDBUF and SO_RCVBUF for one socketpair end.
+// Each buffer holds at least 64 frames of mtu plus the Ethernet header.
+// SO_RCVBUF is twice SO_SNDBUF, which is the minimum
+// Virtualization.framework accepts before it drops frames. The send
+// buffer is at least SocketBuf so a 1500-byte MTU does not shrink the
+// queue. The kernel may clamp either value.
+func BufferSizes(mtu int) (snd, rcv int) {
+	if mtu <= 0 {
+		mtu = MTU
+	}
+	frame := mtu + EthernetHeaderBytes
+	snd = 64 * frame
+	if snd < SocketBuf {
+		snd = SocketBuf
+	}
+	rcv = snd * 2
+	if rcv < 64*frame {
+		rcv = 64 * frame
+	}
+	return snd, rcv
+}
 
 // GatewayIP is the synthetic gateway. DHCP, DNS, and ARP for this address
 // stay inside the supervisor. Every other port is a hard deny.

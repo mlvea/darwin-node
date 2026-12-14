@@ -30,6 +30,17 @@ func (r *Runtime) SetUserspaceGateway(on bool) {
 	r.mu.Unlock()
 }
 
+// SetNetMTU is the file-handle MTU the next userspace gateway advertises,
+// including DHCP option 26. Zero keeps the gateway default.
+func (r *Runtime) SetNetMTU(mtu int) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.netMTU = mtu
+	r.mu.Unlock()
+}
+
 func (m *machine) startUserspace() error {
 	if m == nil || m.rt == nil {
 		return nil
@@ -37,6 +48,7 @@ func (m *machine) startUserspace() error {
 	m.rt.mu.Lock()
 	on := m.rt.userspace
 	dialer := m.rt.usDial
+	mtu := m.rt.netMTU
 	m.rt.mu.Unlock()
 	if !on {
 		return nil
@@ -49,7 +61,11 @@ func (m *machine) startUserspace() error {
 	if err != nil || len(mac) != 6 {
 		return fmt.Errorf("userspace gateway: guest mac %q", m.mac)
 	}
-	gw, err := netgw.Start(host, netgw.Config{GuestMAC: mac, Dialer: dialer})
+	cfg := netgw.Config{GuestMAC: mac, Dialer: dialer}
+	if mtu > 0 {
+		cfg.MTU = uint32(mtu)
+	}
+	gw, err := netgw.Start(host, cfg)
 	if err != nil {
 		return err
 	}

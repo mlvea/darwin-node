@@ -36,6 +36,8 @@ type Provider struct {
 	events event.Recorder
 	creds  CredentialResolver
 
+	natOnce sync.Once
+
 	usageMu   sync.Mutex
 	usageAt   time.Time
 	usageHost node.Host
@@ -104,6 +106,7 @@ func (p *Provider) SetCredentialResolver(r CredentialResolver) {
 	}
 	if r == nil {
 		p.engine.SetTokenMinter(nil)
+		p.engine.SetPodFinalizer(nil)
 		return
 	}
 	p.engine.SetTokenMinter(func(ctx context.Context, pod *corev1.Pod) ([]volume.ProjectedToken, error) {
@@ -113,6 +116,11 @@ func (p *Provider) SetCredentialResolver(r CredentialResolver) {
 		}
 		return creds.Tokens, nil
 	})
+	if c := p.kubeClient(); c != nil {
+		p.engine.SetPodFinalizer(engine.NewAPIPodFinalizer(c))
+	} else {
+		p.engine.SetPodFinalizer(nil)
+	}
 }
 
 func (p *Provider) CreatePod(ctx context.Context, pod *corev1.Pod) error {
@@ -215,6 +223,7 @@ func (p *Provider) AttachToContainer(ctx context.Context, namespace, podName, co
 }
 
 func (p *Provider) ConfigureNode(ctx context.Context, n *corev1.Node) error {
+	p.noteDeprecatedNAT(ctx, n)
 	p.inv.Slots = p.engine.Slots()
 	return node.Apply(ctx, n, p.inv)
 }

@@ -48,6 +48,9 @@ type Options struct {
 	// The per-VM supervisor sets it so the agent can receive that
 	// descriptor. The in-process runtime leaves it false.
 	FileHandleNetwork bool
+	// NetMTU is the file-handle NIC MTU. Zero means the userspace
+	// default (1500). NAT and bridged attachments ignore it.
+	NetMTU int
 	// VZTraceOut is a JSONL file of Virtualization.framework
 	// transitions. Empty leaves the recorder off.
 	VZTraceOut string

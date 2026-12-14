@@ -279,7 +279,7 @@ func (g *Gateway) handleFrame(b []byte) {
 			g.drops.Add(1)
 			return
 		}
-		reply := dhcpReply(fr.IPv4.UDP.Payload, g.cfg.GuestMAC, g.cfg.GuestIP, g.cfg.GatewayIP, g.cfg.GatewayMAC)
+		reply := dhcpReply(fr.IPv4.UDP.Payload, g.cfg.GuestMAC, g.cfg.GuestIP, g.cfg.GatewayIP, g.cfg.GatewayMAC, uint16(g.cfg.MTU))
 		if reply == nil {
 			g.drops.Add(1)
 			return

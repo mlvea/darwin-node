@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mlvea/darwin-node/pkg/fdhandoff"
 	"github.com/mlvea/darwin-node/pkg/guest"
 	"github.com/mlvea/darwin-node/pkg/runtime"
 	"github.com/mlvea/darwin-node/pkg/types"
@@ -123,18 +124,14 @@ func fileFromConn(c net.Conn) (*os.File, error) {
 	if c == nil {
 		return nil, fmt.Errorf("nil guest connection")
 	}
-	withFile, ok := c.(interface{ File() (*os.File, error) })
+	withFile, ok := c.(fdhandoff.FileConn)
 	if !ok {
 		_ = c.Close()
 		return nil, fmt.Errorf("guest connection has no file descriptor")
 	}
-	f, err := withFile.File()
-	_ = c.Close()
+	f, err := fdhandoff.Take(withFile)
 	if err != nil {
-		return nil, err
-	}
-	if f == nil {
-		return nil, fmt.Errorf("guest connection has no file descriptor")
+		return nil, fmt.Errorf("%w", err)
 	}
 	return f, nil
 }

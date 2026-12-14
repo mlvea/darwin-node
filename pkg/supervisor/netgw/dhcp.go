@@ -23,6 +23,7 @@ const (
 	optMask      = 1
 	optRouter    = 3
 	optDNS       = 6
+	optMTU       = 26
 	optEnd       = 255
 
 	dhcpLeaseSec = 24 * 60 * 60
@@ -31,7 +32,7 @@ const (
 // dhcpReply builds an Ethernet frame answering a DHCP DISCOVER or REQUEST.
 // A nil return means the message is not one this slot answers. The lease
 // is SlotAddress: the MAC does not allocate a new address.
-func dhcpReply(payload []byte, guestMAC net.HardwareAddr, guestIP, gwIP net.IP, gwMAC net.HardwareAddr) []byte {
+func dhcpReply(payload []byte, guestMAC net.HardwareAddr, guestIP, gwIP net.IP, gwMAC net.HardwareAddr, mtu uint16) []byte {
 	msg, ok := parseDHCP(payload)
 	if !ok {
 		return nil
@@ -51,7 +52,7 @@ func dhcpReply(payload []byte, guestMAC net.HardwareAddr, guestIP, gwIP net.IP, 
 	default:
 		return nil
 	}
-	body := buildDHCP(kind, msg.xid, guestMAC, guestIP, gwIP)
+	body := buildDHCP(kind, msg.xid, guestMAC, guestIP, gwIP, mtu)
 	udp := udpPacket(gwIP, net.IPv4bcast, dhcpServerPort, dhcpClientPort, body)
 	ip := ipv4Packet(gwIP, net.IPv4bcast, protoUDP, 1, udp)
 	return ethernet(broadcastMAC, gwMAC, etherTypeIPv4, ip)
@@ -113,7 +114,7 @@ func parseDHCP(b []byte) (dhcpMsg, bool) {
 	return msg, true
 }
 
-func buildDHCP(kind byte, xid uint32, mac net.HardwareAddr, yiaddr, gw net.IP) []byte {
+func buildDHCP(kind byte, xid uint32, mac net.HardwareAddr, yiaddr, gw net.IP, mtu uint16) []byte {
 	b := make([]byte, 240, 280)
 	b[0] = dhcpOpReply
 	b[1] = 1
@@ -141,6 +142,12 @@ func buildDHCP(kind byte, xid uint32, mac net.HardwareAddr, yiaddr, gw net.IP) [
 		b = appendIP(b, gw)
 		b = append(b, optDNS, 4)
 		b = appendIP(b, gw)
+		if mtu == 0 {
+			mtu = MTU
+		}
+		var mtuOpt [2]byte
+		binary.BigEndian.PutUint16(mtuOpt[:], mtu)
+		b = append(b, optMTU, 2, mtuOpt[0], mtuOpt[1])
 	}
 	b = append(b, optEnd)
 	return b

@@ -8,87 +8,32 @@ import (
 	"net"
 	"os"
 	"reflect"
-	"sync"
 	"unsafe"
 
 	"github.com/Code-Hex/vz/v3"
+	"github.com/mlvea/darwin-node/pkg/fdhandoff"
 	"github.com/mlvea/darwin-node/pkg/runtime"
 	"github.com/mlvea/darwin-node/pkg/types"
 	"golang.org/x/sys/unix"
 )
 
-// nicFiles is the datagram socketpair for VZFileHandleNetworkDeviceAttachment.
-// vm is the end the virtual machine reads. host is the end handed to the
-// node agent. Both stay open until the machine stops: the framework may
-// not dup the descriptor it is given.
-type nicFiles struct {
-	once sync.Once
-	vm   *os.File
-	host *os.File
-}
-
-func (n *nicFiles) Close() {
-	if n == nil {
-		return
-	}
-	n.once.Do(func() {
-		if n.vm != nil {
-			_ = n.vm.Close()
-		}
-		if n.host != nil {
-			_ = n.host.Close()
-		}
-	})
-}
-
-func newFileHandleAttachment(snd, rcv int) (*nicFiles, vz.NetworkDeviceAttachment, error) {
-	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_DGRAM, 0)
+func newFileHandleAttachment(snd, rcv, mtu int) (*nicFiles, vz.NetworkDeviceAttachment, error) {
+	nic, err := newNICSocketpair(snd, rcv)
 	if err != nil {
 		return nil, nil, err
 	}
-	unix.CloseOnExec(fds[0])
-	unix.CloseOnExec(fds[1])
-	// The host end is what the agent reads, unless --vm-network=userspace
-	// is on: then the supervisor's gateway is the only reader. SO_RCVBUF
-	// must be at least twice SO_SNDBUF or the framework drops frames.
-	// The default pair is 256KiB/1MiB. Userspace asks for 4MiB/4MiB.
-	for _, fd := range fds {
-		if err := unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_SNDBUF, snd); err != nil {
-			_ = unix.Close(fds[0])
-			_ = unix.Close(fds[1])
-			return nil, nil, err
-		}
-		if err := unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUF, rcv); err != nil {
-			_ = unix.Close(fds[0])
-			_ = unix.Close(fds[1])
-			return nil, nil, err
-		}
-	}
-	// The agent dup is polled. The VM end stays blocking; Virtualization
-	// calls Fd, which would detach a poller.
-	if err := unix.SetNonblock(fds[1], true); err != nil {
-		_ = unix.Close(fds[0])
-		_ = unix.Close(fds[1])
-		return nil, nil, err
-	}
-	vmFile := os.NewFile(uintptr(fds[0]), "vz-nic-vm")
-	hostFile := os.NewFile(uintptr(fds[1]), "vz-nic-host")
-	if vmFile == nil || hostFile == nil {
-		if vmFile != nil {
-			_ = vmFile.Close()
-		}
-		if hostFile != nil {
-			_ = hostFile.Close()
-		}
-		return nil, nil, fmt.Errorf("file-handle socket")
-	}
-	att, err := vz.NewFileHandleNetworkDeviceAttachment(vmFile)
+	att, err := vz.NewFileHandleNetworkDeviceAttachment(nic.vm)
 	if err != nil {
-		_ = vmFile.Close()
-		_ = hostFile.Close()
+		nic.Close()
 		return nil, nil, err
 	}
-	return &nicFiles{vm: vmFile, host: hostFile}, att, nil
+	if mtu > 0 {
+		if err := att.SetMaximumTransmissionUnit(mtu); err != nil {
+			nic.Close()
+			return nil, nil, fmt.Errorf("file-handle mtu %d: %w", mtu, err)
+		}
+	}
+	return nic, att, nil
 }
 
 // OpenChannels dups the host NIC and dials the guest agent port. The
@@ -187,12 +132,13 @@ func fileFromVirtio(conn *vz.VirtioSocketConnection) (*os.File, error) {
 	if !ok {
 		return nil, fmt.Errorf("virtio socket connection cannot expose a file")
 	}
-	f, err := withFile.File()
-	if err != nil {
-		return nil, err
-	}
-	_ = conn.Close()
-	return f, nil
+	// Close the virtio owner once. Take dups the descriptor File()
+	// returns and closes that intermediate file when it is a separate
+	// dup, so a File() that does not dup cannot be closed twice.
+	return fdhandoff.Take(fdhandoff.Pair{
+		Open: withFile.File,
+		Shut: conn.Close,
+	})
 }
 
 func dupOSFile(f *os.File) (*os.File, error) {

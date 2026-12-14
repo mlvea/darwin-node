@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestVMNetworkUserspaceRequiresSupervisor(t *testing.T) {
 	v := VMNetwork{Mode: "USERSPACE"}
@@ -28,12 +31,24 @@ func TestVMNetworkUserspaceRequiresSupervisor(t *testing.T) {
 }
 
 func TestVMNetworkEnv(t *testing.T) {
-	t.Setenv("DARWIN_NODE_VM_NETWORK", "userspace")
+	t.Setenv("DARWIN_NODE_VM_NETWORK", "nat")
+	t.Setenv("DARWIN_NODE_VM_NET_MTU", "9000")
 	v := DefaultVMNetwork()
+	if !v.Userspace() || v.MTU != DefaultNetMTU {
+		t.Fatalf("default %+v", v)
+	}
 	if err := v.MergeEnv(); err != nil {
 		t.Fatal(err)
 	}
-	if !v.Userspace() {
-		t.Fatalf("mode %q", v.Mode)
+	if !v.NAT() || v.MTU != 9000 {
+		t.Fatalf("mode %+v", v)
+	}
+}
+
+func TestVMNetworkMTUEnvRejectsGarbage(t *testing.T) {
+	t.Setenv("DARWIN_NODE_VM_NET_MTU", "big")
+	v := DefaultVMNetwork()
+	if err := v.MergeEnv(); err == nil || !strings.Contains(err.Error(), "DARWIN_NODE_VM_NET_MTU") {
+		t.Fatalf("err %v", err)
 	}
 }

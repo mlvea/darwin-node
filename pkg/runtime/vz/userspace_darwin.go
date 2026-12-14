@@ -24,7 +24,7 @@ func (m *machine) startUserspace() error {
 	if err != nil || len(mac) != 6 {
 		return fmt.Errorf("userspace gateway: guest mac %q", m.spec.MAC)
 	}
-	gw, err := netgw.Start(m.nic.host, netgw.Config{GuestMAC: mac})
+	gw, err := netgw.Start(m.nic.host, netgw.Config{GuestMAC: mac, MTU: uint32(m.netMTU)})
 	if err != nil {
 		return err
 	}
