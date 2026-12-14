@@ -3,16 +3,9 @@ package sidecar
 import (
 	"fmt"
 	"path/filepath"
-	"strconv"
 	"strings"
 
-	"github.com/docker/docker/api/types/container"
 	corev1 "k8s.io/api/core/v1"
-)
-
-const (
-	networkLabel    = "darwin-node"
-	networkLabelPod = "pod"
 )
 
 // ValidatePodIsolation rejects host namespaces. They apply to every
@@ -82,6 +75,18 @@ func isDockerSock(path string) bool {
 	return strings.EqualFold(filepath.Base(filepath.Clean(path)), "docker.sock")
 }
 
+func volumeSource(pod *corev1.Pod, name string) *corev1.VolumeSource {
+	if pod == nil {
+		return nil
+	}
+	for i := range pod.Spec.Volumes {
+		if pod.Spec.Volumes[i].Name == name {
+			return &pod.Spec.Volumes[i].VolumeSource
+		}
+	}
+	return nil
+}
+
 func mergedIdentity(pod *corev1.Pod, c corev1.Container) (uid, gid *int64, nonRoot bool) {
 	if pod != nil && pod.Spec.SecurityContext != nil {
 		psc := pod.Spec.SecurityContext
@@ -103,113 +108,4 @@ func mergedIdentity(pod *corev1.Pod, c corev1.Container) (uid, gid *int64, nonRo
 		}
 	}
 	return uid, gid, nonRoot
-}
-
-func userString(pod *corev1.Pod, c corev1.Container) string {
-	uid, gid, _ := mergedIdentity(pod, c)
-	switch {
-	case uid != nil && gid != nil:
-		return strconv.FormatInt(*uid, 10) + ":" + strconv.FormatInt(*gid, 10)
-	case uid != nil:
-		return strconv.FormatInt(*uid, 10)
-	case gid != nil:
-		return ":" + strconv.FormatInt(*gid, 10)
-	default:
-		return ""
-	}
-}
-
-func readOnlyRoot(c corev1.Container) bool {
-	return c.SecurityContext != nil && c.SecurityContext.ReadOnlyRootFilesystem != nil && *c.SecurityContext.ReadOnlyRootFilesystem
-}
-
-func droppedCaps(c corev1.Container) []corev1.Capability {
-	if c.SecurityContext == nil || c.SecurityContext.Capabilities == nil {
-		return nil
-	}
-	return c.SecurityContext.Capabilities.Drop
-}
-
-func podNetworkName(pod *corev1.Pod) string {
-	raw := ""
-	if pod != nil {
-		raw = string(pod.UID)
-		if raw == "" {
-			raw = pod.Namespace + "-" + pod.Name
-		}
-	}
-	name := namePrefix + "-" + sanitizeNet(raw)
-	const max = 200
-	if len(name) > max {
-		name = strings.TrimRight(name[:max], ".-_")
-	}
-	if name == "" || name == namePrefix {
-		return namePrefix + "-pod"
-	}
-	return name
-}
-
-func sanitizeNet(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '.', r == '-':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('-')
-		}
-	}
-	out := strings.Trim(b.String(), ".-_")
-	if out == "" {
-		return "pod"
-	}
-	return out
-}
-
-// dockerResources applies limits as the hard cap. A request is the cap
-// only when no limit is set, which is what a sidecar without limits
-// already received. CPUShares and MemoryReservation follow the request.
-func dockerResources(c corev1.Container) (container.Resources, error) {
-	var res container.Resources
-	req := c.Resources.Requests
-	lim := c.Resources.Limits
-	if q, ok := lim[corev1.ResourceCPU]; ok && !q.IsZero() {
-		if rq, ok := req[corev1.ResourceCPU]; ok && !rq.IsZero() && rq.Cmp(q) > 0 {
-			return res, fmt.Errorf("sidecar %q: cpu request exceeds limit", c.Name)
-		}
-		res.NanoCPUs = q.MilliValue() * 1_000_000
-	} else if q, ok := req[corev1.ResourceCPU]; ok && !q.IsZero() {
-		res.NanoCPUs = q.MilliValue() * 1_000_000
-	}
-	if q, ok := req[corev1.ResourceCPU]; ok && !q.IsZero() {
-		shares := q.MilliValue() * 1024 / 1000
-		if shares < 2 {
-			shares = 2
-		}
-		res.CPUShares = shares
-	}
-	if q, ok := lim[corev1.ResourceMemory]; ok && !q.IsZero() {
-		if rq, ok := req[corev1.ResourceMemory]; ok && !rq.IsZero() && rq.Cmp(q) > 0 {
-			return res, fmt.Errorf("sidecar %q: memory request exceeds limit", c.Name)
-		}
-		v, ok := q.AsInt64()
-		if !ok {
-			return res, fmt.Errorf("sidecar %q: memory limit is not an integer byte count", c.Name)
-		}
-		res.Memory = v
-	} else if q, ok := req[corev1.ResourceMemory]; ok && !q.IsZero() {
-		v, ok := q.AsInt64()
-		if !ok {
-			return res, fmt.Errorf("sidecar %q: memory request is not an integer byte count", c.Name)
-		}
-		res.Memory = v
-	}
-	if q, ok := req[corev1.ResourceMemory]; ok && !q.IsZero() {
-		v, ok := q.AsInt64()
-		if !ok {
-			return res, fmt.Errorf("sidecar %q: memory request is not an integer byte count", c.Name)
-		}
-		res.MemoryReservation = v
-	}
-	return res, nil
 }

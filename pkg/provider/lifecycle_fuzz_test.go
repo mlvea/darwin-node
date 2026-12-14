@@ -295,7 +295,7 @@ func (h *lifeHarness) create() error {
 	grace := int64(0)
 	policy := corev1.RestartPolicy(h.op.Policy)
 	if policy == "" {
-		policy = corev1.RestartPolicyAlways
+		policy = corev1.RestartPolicyNever
 	}
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
@@ -313,17 +313,42 @@ func (h *lifeHarness) create() error {
 		},
 	}
 	err := h.p.CreatePod(context.Background(), pod)
+	if admissionRejected(err) {
+		// The rejection is a Failed pod with no VM. Drop it so a
+		// script that asked for a restartable pod does not leave
+		// that record behind for drain.
+		_ = h.p.DeletePod(context.Background(), pod)
+	}
 	if err == nil || toleratedCreate(err) {
 		return nil
 	}
 	return err
 }
 
+func admissionRejected(err error) bool {
+	if err == nil {
+		return false
+	}
+	for _, reason := range []string{
+		ReasonRestartPolicyNotNever,
+		ReasonDisallowedOwner,
+		ReasonSidecarUnsupported,
+		ReasonReadinessProbeUnsupported,
+		ReasonHostPortUnsupported,
+		ReasonHostProbeUnsupported,
+	} {
+		if strings.Contains(err.Error(), reason) {
+			return true
+		}
+	}
+	return false
+}
+
 func toleratedCreate(err error) bool {
 	if err == nil {
 		return true
 	}
-	return errors.Is(err, capacity.ErrVMCapacityExhausted) || strings.Contains(err.Error(), "node is draining")
+	return errors.Is(err, capacity.ErrVMCapacityExhausted) || strings.Contains(err.Error(), "node is draining") || admissionRejected(err)
 }
 
 func (h *lifeHarness) remove() error {

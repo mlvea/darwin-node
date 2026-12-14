@@ -10,19 +10,16 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-// Kubelet does not evict a crash-looping container and does not free its
-// resources. RestartPolicy Always and OnFailure keep restarting, so the pod
-// stays Running and this engine keeps the VM slot. RestartPolicy Never does
-// not restart a non-zero exit: the pod fails and the VM slot is released,
-// because the VM is container[0] and a failed pod does not keep it running.
+// A sidecar that exits non-zero fails the pod and releases the VM slot.
+// The container is not started again.
 func TestCrashLoopSlotFollowsKubeletRestartPolicy(t *testing.T) {
 	cases := []struct {
 		name   string
 		policy corev1.RestartPolicy
 		fail   bool
 	}{
-		{name: "always", policy: corev1.RestartPolicyAlways},
-		{name: "on-failure", policy: corev1.RestartPolicyOnFailure},
+		{name: "always", policy: corev1.RestartPolicyAlways, fail: true},
+		{name: "on-failure", policy: corev1.RestartPolicyOnFailure, fail: true},
 		{name: "never", policy: corev1.RestartPolicyNever, fail: true},
 	}
 	for _, tc := range cases {

@@ -76,7 +76,7 @@ func TestProviderLifecycle(t *testing.T) {
 	p := New(cfg, eng, node.Inventory{Host: node.Host{LogicalCPUs: 8, MemoryBytes: 16 << 30, DiskBytes: 100 << 30}, Cfg: cfg}, event.Nop{})
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "macos", Namespace: "default", UID: k8stypes.UID("u1")},
-		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "macos", Image: "local/macos:test"}}},
+		Spec:       corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, Containers: []corev1.Container{{Name: "macos", Image: "local/macos:test"}}},
 	}
 	if err := p.CreatePod(context.Background(), pod); err != nil {
 		t.Fatal(err)
@@ -172,6 +172,7 @@ func TestCreatePodResolvesConfigMapAndPullSecret(t *testing.T) {
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "macos", Namespace: "default", UID: k8stypes.UID("u-cm")},
 		Spec: corev1.PodSpec{
+			RestartPolicy:    corev1.RestartPolicyNever,
 			ImagePullSecrets: []corev1.LocalObjectReference{{Name: "reg"}},
 			Volumes: []corev1.Volume{{
 				Name: "cfg",
@@ -278,7 +279,7 @@ func TestGetStatsSummaryUsesGuestMetrics(t *testing.T) {
 	}, event.Nop{})
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "macos", Namespace: "default", UID: k8stypes.UID("u-stats")},
-		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "macos", Image: "local/macos:test"}}},
+		Spec:       corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, Containers: []corev1.Container{{Name: "macos", Image: "local/macos:test"}}},
 	}
 	if err := p.CreatePod(context.Background(), pod); err != nil {
 		t.Fatal(err)
@@ -331,7 +332,7 @@ func TestGetStatsSummaryOmitsPodUsageWhenMetricsFail(t *testing.T) {
 	}, event.Nop{})
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "macos", Namespace: "default", UID: k8stypes.UID("u-nometrics")},
-		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "macos", Image: "local/macos:test"}}},
+		Spec:       corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, Containers: []corev1.Container{{Name: "macos", Image: "local/macos:test"}}},
 	}
 	if err := p.CreatePod(context.Background(), pod); err != nil {
 		t.Fatal(err)
@@ -370,7 +371,7 @@ func TestGetStatsSummaryNodeCPUIndependentOfPods(t *testing.T) {
 	for i, name := range []string{"a", "b"} {
 		pod := &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", UID: k8stypes.UID("u-ncpu-" + name)},
-			Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "macos", Image: "local/macos:test"}}},
+			Spec:       corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, Containers: []corev1.Container{{Name: "macos", Image: "local/macos:test"}}},
 		}
 		if err := p.CreatePod(context.Background(), pod); err != nil {
 			t.Fatal(err)
@@ -423,7 +424,7 @@ func TestGetStatsSummaryWedgeDoesNotBlock(t *testing.T) {
 	for _, name := range []string{"fast", "slow"} {
 		pod := &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", UID: k8stypes.UID("u-w-" + name)},
-			Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "macos", Image: "local/macos:test"}}},
+			Spec:       corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, Containers: []corev1.Container{{Name: "macos", Image: "local/macos:test"}}},
 		}
 		if err := p.CreatePod(context.Background(), pod); err != nil {
 			t.Fatal(err)
@@ -541,7 +542,7 @@ func TestGetMetricsResourceReportsPodCPUAndMemory(t *testing.T) {
 	p.setHostUsage(node.Host{LogicalCPUs: 8, MemoryBytes: 16 << 30, MemoryUsedFrac: 0.25}, 12.5)
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "macos", Namespace: "default", UID: k8stypes.UID("u-res")},
-		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "macos", Image: "local/macos:test"}}},
+		Spec:       corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, Containers: []corev1.Container{{Name: "macos", Image: "local/macos:test"}}},
 	}
 	if err := p.CreatePod(context.Background(), pod); err != nil {
 		t.Fatal(err)
@@ -604,7 +605,7 @@ func TestGetMetricsResourceUsesAllocationWhenGuestIsSilent(t *testing.T) {
 	p.setHostUsage(node.Host{LogicalCPUs: 8, MemoryBytes: 48 << 30, MemoryUsedFrac: 0.5}, 0)
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "macos", Namespace: "default", UID: k8stypes.UID("u-alloc")},
-		Spec: corev1.PodSpec{Containers: []corev1.Container{{
+		Spec: corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, Containers: []corev1.Container{{
 			Name:  "macos",
 			Image: "local/macos:test",
 			Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{
@@ -716,7 +717,7 @@ func TestAttachToContainerDoesNotStartAShell(t *testing.T) {
 	p := New(cfg, eng, node.Inventory{Host: node.Host{LogicalCPUs: 8, MemoryBytes: 16 << 30}, Cfg: cfg}, event.Nop{})
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "macos", Namespace: "default", UID: k8stypes.UID("attach-1")},
-		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "macos", Image: "local/macos:test"}}},
+		Spec:       corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, Containers: []corev1.Container{{Name: "macos", Image: "local/macos:test"}}},
 	}
 	if err := p.CreatePod(context.Background(), pod); err != nil {
 		t.Fatal(err)

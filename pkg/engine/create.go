@@ -307,17 +307,24 @@ func (e *Engine) start(ctx context.Context, rec *podRecord, creds Credentials) {
 		e.stopMachineKeepSlot(rec)
 		m, cerr := e.rt.Create(ctx, spec)
 		if cerr != nil {
+			if ctx.Err() == nil {
+				e.markDisruption(rec, ReasonDisruptionVMStartFailed, disruptionMessage("Virtualization.framework did not create the VM"))
+			}
 			return cerr
 		}
 		rec.mu.Lock()
 		rec.machine = m
 		rec.mu.Unlock()
 		if serr := m.Start(ctx); serr != nil {
+			if ctx.Err() == nil {
+				e.markDisruption(rec, ReasonDisruptionVMStartFailed, disruptionMessage("Virtualization.framework did not start the VM"))
+			}
 			return serr
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		e.clearDisruption(rec)
 		machine = m
 		release = false
 		return nil

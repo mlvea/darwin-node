@@ -6,57 +6,31 @@ import (
 	"time"
 
 	"github.com/mlvea/darwin-node/pkg/runtime/fake"
+	"github.com/mlvea/darwin-node/pkg/sidecar"
 
 	corev1 "k8s.io/api/core/v1"
 )
 
-// Delete has to drop the crash-loop backoff entry. The map is keyed by pod
-// UID, so a later pod with that UID would otherwise wait out the previous
-// pod's delay, and entries for deleted pods would accumulate for the life
-// of the process. client-go GC only drops entries that have been stable for
-// twice the cap, so a fresh entry survives GC.
+// Delete drops a sidecar backoff entry keyed by the pod UID. client-go GC
+// only drops entries that have been stable for twice the cap, so a fresh
+// entry would otherwise survive for the life of the process.
 func TestDeleteDropsSidecarBackoff(t *testing.T) {
 	rt := fake.New()
-	sc := newRestartingSidecar()
-	sc.exitAlways["log"] = 1
-	e := sidecarEngine(t, rt, sc)
+	e := sidecarEngine(t, rt, sidecar.None{})
 	const uid = "uid-bo-gc"
-	if err := e.Create(context.Background(), hybridPod("hy", uid, corev1.RestartPolicyAlways), Credentials{}); err != nil {
+	if err := e.Create(context.Background(), samplePod("hy", uid), Credentials{}); err != nil {
 		t.Fatal(err)
 	}
-
-	key := uid + "/log"
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if sc.createsOf("log") >= 2 && e.sidecarBackOff.Get(key) > 0 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitPhase(t, e, "default", "hy", corev1.PodRunning)
+	key := uid + "/macos"
+	e.sidecarBackOff.Next(key, time.Now())
 	if e.sidecarBackOff.Get(key) == 0 {
-		t.Fatalf("backoff was not armed, creates=%d", sc.createsOf("log"))
+		t.Fatal("backoff was not armed")
 	}
-
 	if err := e.Delete(context.Background(), "default", "hy", 0); err != nil {
 		t.Fatal(err)
 	}
 	if d := e.sidecarBackOff.Get(key); d != 0 {
 		t.Fatalf("backoff entry survived pod delete: %s", d)
 	}
-
-	before := sc.createsOf("log")
-	if err := e.Create(context.Background(), hybridPod("hy", uid, corev1.RestartPolicyAlways), Credentials{}); err != nil {
-		t.Fatal(err)
-	}
-	deadline = time.Now().Add(500 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		if sc.createsOf("log") >= before+2 {
-			if e.slots.Used() != 1 || rt.Running() != 1 {
-				t.Fatalf("slots=%d running=%d", e.slots.Used(), rt.Running())
-			}
-			return
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	t.Fatalf("same UID reused the deleted pod's backoff: creates %d -> %d", before, sc.createsOf("log"))
 }

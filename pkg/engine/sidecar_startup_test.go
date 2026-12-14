@@ -204,63 +204,16 @@ func TestSidecarStartupProbeRerunsAfterRestart(t *testing.T) {
 		t.Fatalf("sidecar did not start: %+v", side)
 	}
 
-	execs := sc.execs.Load()
 	sc.pass.Store(false)
 	sc.kill()
-	deadline = time.Now().Add(5 * time.Second)
-	saw := false
-	for time.Now().Before(deadline) {
-		p, err := e.Get("default", "again")
-		if err != nil {
-			time.Sleep(15 * time.Millisecond)
-			continue
-		}
-		if p.Status.Phase == corev1.PodFailed {
-			t.Fatalf("restart failed the pod: %s", p.Status.Message)
-		}
-		side := containerStatus(p, "log")
-		if side == nil || side.RestartCount < 1 || side.State.Running == nil {
-			time.Sleep(15 * time.Millisecond)
-			continue
-		}
-		if statusStarted(side) || side.Ready || podReady(p) {
-			if sc.execs.Load() > execs {
-				t.Fatalf("restarted sidecar stayed started before its startup probe passed: %+v execs=%d", side, sc.execs.Load())
-			}
-			time.Sleep(15 * time.Millisecond)
-			continue
-		}
-		if sc.execs.Load() <= execs {
-			time.Sleep(15 * time.Millisecond)
-			continue
-		}
-		saw = true
-		break
+	p = waitPhase(t, e, "default", "again", corev1.PodFailed)
+	if sc.creates.Load() != 1 {
+		t.Fatalf("creates=%d, the sidecar was started again", sc.creates.Load())
 	}
-	if !saw {
-		p, _ := e.Get("default", "again")
-		t.Fatalf("startup probe did not run again after the sidecar restart: %+v execs=%d", containerStatus(p, "log"), sc.execs.Load())
+	if !strings.Contains(p.Status.Message, "in-place restart") {
+		t.Fatalf("message %q", p.Status.Message)
 	}
-
-	sc.pass.Store(true)
-	deadline = time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		p, err := e.Get("default", "again")
-		if err != nil || p.Status.Phase != corev1.PodRunning {
-			time.Sleep(15 * time.Millisecond)
-			continue
-		}
-		side := containerStatus(p, "log")
-		if side != nil && statusStarted(side) && side.Ready && podReady(p) && side.RestartCount >= 1 {
-			if e.slots.Used() != 1 || rt.Running() != 1 {
-				t.Fatalf("slots=%d running=%d", e.slots.Used(), rt.Running())
-			}
-			return
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	p, _ = e.Get("default", "again")
-	t.Fatalf("startup probe did not pass after the sidecar restart: %+v", containerStatus(p, "log"))
+	waitVMReaped(t, e, rt, "again", "uid-again")
 }
 
 // A startup probe that exhausts its threshold kills the sidecar. The pod
@@ -276,8 +229,8 @@ func TestSidecarStartupProbeFailureFollowsRestartPolicy(t *testing.T) {
 		policy corev1.RestartPolicy
 		fail   bool
 	}{
-		{name: "always", policy: corev1.RestartPolicyAlways},
-		{name: "on-failure", policy: corev1.RestartPolicyOnFailure},
+		{name: "always", policy: corev1.RestartPolicyAlways, fail: true},
+		{name: "on-failure", policy: corev1.RestartPolicyOnFailure, fail: true},
 		{name: "never", policy: corev1.RestartPolicyNever, fail: true},
 	}
 	for _, tc := range cases {

@@ -365,13 +365,12 @@ func stopProbeTimer(timer probeTimer) {
 
 // noteVMDeath handles a Running pod whose machine has stopped or entered
 // the runtime's error state. The watch goroutine is the only caller,
-// including around restartVM, so a liveness restart's brief Stopped state
-// is not observed. A guest exit code selects the phase: 0 with Never or
-// OnFailure is Succeeded, and Always or a non-zero OnFailure starts the VM
-// again. A stop with no guest code is still an unexpected death.
-// restarted tells the caller to clear its probe streaks. keep is false when
-// the watch should stop. Delete sets a terminal phase before it stops the
-// machine, and failWith leaves that phase alone.
+// including around restartVM, so an in-progress restart's brief Stopped
+// state is not observed. Exit 0 succeeds the pod. Any other stop fails
+// it. A stop with no guest code is an infrastructure failure and sets
+// DisruptionTarget. restarted is false: the VM is not started again.
+// keep is false when the watch should stop. Delete sets a terminal phase
+// before it stops the machine, and failWith leaves that phase alone.
 func (e *Engine) noteVMDeath(ctx context.Context, rec *podRecord) (restarted, keep bool) {
 	if isRestarting(rec) {
 		return false, true
@@ -387,10 +386,6 @@ func (e *Engine) noteVMDeath(ctx context.Context, rec *podRecord) (restarted, ke
 	if reported {
 		code = *rec.guestExit
 	}
-	policy := corev1.RestartPolicyAlways
-	if rec.pod != nil && rec.pod.Spec.RestartPolicy != "" {
-		policy = rec.pod.Spec.RestartPolicy
-	}
 	rec.mu.Unlock()
 	if phase != corev1.PodRunning {
 		return false, true
@@ -398,6 +393,7 @@ func (e *Engine) noteVMDeath(ctx context.Context, rec *podRecord) (restarted, ke
 	// The supervisor process is gone. Restart policy must not boot a
 	// replacement, and the pod text is the adapter's own message.
 	if supervisorLost(vm) {
+		e.markDisruption(rec, ReasonDisruptionSupervisorLost, disruptionMessage("the VM supervisor process exited"))
 		e.failWith(rec, supervisorLostReason, errors.New(supervisorLostReason))
 		return false, false
 	}
@@ -406,28 +402,16 @@ func (e *Engine) noteVMDeath(ctx context.Context, rec *podRecord) (restarted, ke
 	default:
 		return false, true
 	}
-	switch vmExitActionFor(policy, code, reported) {
+	switch vmExitActionFor(code, reported) {
 	case vmExitSucceed:
 		e.succeedWorkload(rec)
 		return false, false
-	case vmExitRestart:
-		// Exit 0 still ended a successful run. Commit the cache before the
-		// next container starts and before restart clears that exit code.
-		if reported && code == 0 {
-			e.snapshotPodCaches(rec)
-		}
-		if err := e.restartVM(ctx, rec); err != nil {
-			if ctx.Err() != nil || !podActive(rec) {
-				return false, false
-			}
-			e.fail(rec, fmt.Errorf("workload restart: %w", err))
-			return false, false
-		}
-		rec.mu.Lock()
-		rec.restartCount++
-		rec.mu.Unlock()
-		return true, true
 	default:
+		// A stop with no guest code is the host or the hypervisor, not
+		// the workload. A reported code is the user's process.
+		if !reported {
+			e.markDisruption(rec, ReasonDisruptionVMFailed, disruptionMessage("the VM stopped without a guest exit code"))
+		}
 		e.failWith(rec, "VM"+string(vm.State), fmt.Errorf("macOS VM %s unexpectedly", vm.State))
 		return false, false
 	}
@@ -438,30 +422,19 @@ type vmExitKind int
 const (
 	vmExitFail vmExitKind = iota
 	vmExitSucceed
-	vmExitRestart
 )
 
-// vmExitActionFor is the restart policy for a guest Exit. An empty policy
-// is Always, which is the Kubernetes default. A stop that carried no code
-// is not a workload result.
-func vmExitActionFor(policy corev1.RestartPolicy, code int32, reported bool) vmExitKind {
+// vmExitActionFor classifies a guest Exit. Exit 0 finishes the pod.
+// A non-zero code fails it. A stop that carried no code is not a
+// workload result. The VM is not restarted in place.
+func vmExitActionFor(code int32, reported bool) vmExitKind {
 	if !reported {
 		return vmExitFail
 	}
-	switch policy {
-	case "", corev1.RestartPolicyAlways:
-		return vmExitRestart
-	case corev1.RestartPolicyOnFailure:
-		if code == 0 {
-			return vmExitSucceed
-		}
-		return vmExitRestart
-	default:
-		if code == 0 {
-			return vmExitSucceed
-		}
-		return vmExitFail
+	if code == 0 {
+		return vmExitSucceed
 	}
+	return vmExitFail
 }
 
 func (e *Engine) tickProbes(ctx context.Context, rec *podRecord, sched *vmProbeSched, probes *vmProbeState) bool {
@@ -628,80 +601,9 @@ func (e *Engine) tickProbes(ctx context.Context, rec *podRecord, sched *vmProbeS
 	if !failed {
 		return true
 	}
-	policy := pod.Spec.RestartPolicy
-	if policy == "" {
-		policy = corev1.RestartPolicyAlways
-	}
-	if policy == corev1.RestartPolicyAlways || policy == corev1.RestartPolicyOnFailure {
-		// Kubelet CrashLoopBackOff: 10s, doubling, capped at 5m, reset
-		// after 10m without a restart. The count is not a lifetime cap.
-		delay := e.nextLivenessDelay(rec)
-		msg := fmt.Sprintf("back-off %s restarting the failed container", delay)
-		rec.mu.Lock()
-		if rec.phase == corev1.PodPending || rec.phase == corev1.PodRunning {
-			rec.reason = "CrashLoopBackOff"
-			rec.message = msg
-		}
-		rec.mu.Unlock()
-		e.events.Warn(ctx, event.ReasonBackOff, msg)
-		if werr := e.sleepBackoff(ctx, delay); werr != nil {
-			return false
-		}
-		if ctx.Err() != nil || !podActive(rec) {
-			return false
-		}
-		rec.mu.Lock()
-		rec.restartCount++
-		rec.mu.Unlock()
-		if rerr := e.restartVM(ctx, rec); rerr != nil {
-			if ctx.Err() != nil || !podActive(rec) {
-				return false
-			}
-			e.fail(rec, fmt.Errorf("liveness restart: %w", rerr))
-			return false
-		}
-		e.noteLivenessRestarted(rec, delay)
-		*probes = vmProbeState{}
-		*sched = vmProbeSched{}
-		return true
-	}
+	// A liveness failure ends the pod. The VM is not started again.
 	e.fail(rec, fmt.Errorf("liveness probe failed: %s", probeMsg(res, err)))
 	return false
-}
-
-const (
-	livenessBackoffInitial = 10 * time.Second
-	livenessBackoffMax     = 5 * time.Minute
-	livenessBackoffReset   = 10 * time.Minute
-)
-
-// nextLivenessDelay is the wait before the next liveness restart. The
-// first restart waits 10s. Each later restart doubles that, up to 5m.
-// Ten minutes since the previous restart resets it to 10s.
-func (e *Engine) nextLivenessDelay(rec *podRecord) time.Duration {
-	rec.mu.Lock()
-	defer rec.mu.Unlock()
-	if rec.liveBackoff < livenessBackoffInitial {
-		return livenessBackoffInitial
-	}
-	if !rec.liveBackoffAt.IsZero() && e.now().Sub(rec.liveBackoffAt) >= livenessBackoffReset {
-		return livenessBackoffInitial
-	}
-	if rec.liveBackoff > livenessBackoffMax {
-		return livenessBackoffMax
-	}
-	return rec.liveBackoff
-}
-
-func (e *Engine) noteLivenessRestarted(rec *podRecord, delay time.Duration) {
-	next := delay * 2
-	if next > livenessBackoffMax || next <= 0 {
-		next = livenessBackoffMax
-	}
-	rec.mu.Lock()
-	rec.liveBackoff = next
-	rec.liveBackoffAt = e.now()
-	rec.mu.Unlock()
 }
 
 func hasStartupProbe(c corev1.Container) bool {

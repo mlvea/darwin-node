@@ -163,33 +163,17 @@ func TestSidecarLivenessExecRestartsContainer(t *testing.T) {
 	if err := e.Create(context.Background(), pod, Credentials{}); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(4 * time.Second)
-	for time.Now().Before(deadline) {
-		p, err := e.Get("default", "side")
-		if err == nil && p.Status.Phase == corev1.PodFailed {
-			t.Fatalf("liveness failed the pod: %s", p.Status.Message)
-		}
-		side := (*corev1.ContainerStatus)(nil)
-		if err == nil {
-			side = containerStatus(p, "log")
-		}
-		if err == nil && p.Status.Phase == corev1.PodRunning && side != nil && side.RestartCount >= 1 && sc.creates.Load() >= 2 && sc.stops.Load() >= 1 {
-			last := side.LastTerminationState.Terminated
-			if last == nil || last.ExitCode != 137 {
-				t.Fatalf("last exit %+v, want the kill code", last)
-			}
-			if e.slots.Used() != 1 || rt.Running() != 1 || rt.Starts() != 1 {
-				t.Fatalf("slots=%d running=%d starts=%d, liveness restarted the VM or dropped the slot", e.slots.Used(), rt.Running(), rt.Starts())
-			}
-			if sc.calls("live").Load() == 0 {
-				t.Fatal("liveness probe was not executed")
-			}
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
+	p := waitPhase(t, e, "default", "side", corev1.PodFailed)
+	if sc.creates.Load() != 1 || sc.stops.Load() < 1 || sc.calls("live").Load() == 0 {
+		t.Fatalf("creates=%d stops=%d execs=%d", sc.creates.Load(), sc.stops.Load(), sc.calls("live").Load())
 	}
-	p, _ := e.Get("default", "side")
-	t.Fatalf("liveness probe was not executed or did not restart the container: creates=%d stops=%d execs=%d %+v", sc.creates.Load(), sc.stops.Load(), sc.execs.Load(), containerStatus(p, "log"))
+	if !strings.Contains(p.Status.Message, "in-place restart") {
+		t.Fatalf("message %q", p.Status.Message)
+	}
+	if rt.Starts() != 1 {
+		t.Fatalf("starts=%d", rt.Starts())
+	}
+	waitVMReaped(t, e, rt, "side", "uid-live")
 }
 
 func TestSidecarLivenessRespectsRestartPolicy(t *testing.T) {
@@ -198,7 +182,7 @@ func TestSidecarLivenessRespectsRestartPolicy(t *testing.T) {
 		policy corev1.RestartPolicy
 		fail   bool
 	}{
-		{name: "on-failure", policy: corev1.RestartPolicyOnFailure},
+		{name: "on-failure", policy: corev1.RestartPolicyOnFailure, fail: true},
 		{name: "never", policy: corev1.RestartPolicyNever, fail: true},
 	}
 	for _, tc := range cases {
@@ -262,34 +246,11 @@ func TestSidecarLivenessReusesCrashBackoff(t *testing.T) {
 	if err := e.Create(context.Background(), pod, Credentials{}); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(4 * time.Second)
-	for time.Now().Before(deadline) {
-		p, err := e.Get("default", "side")
-		side := (*corev1.ContainerStatus)(nil)
-		if err == nil {
-			side = containerStatus(p, "log")
-		}
-		if err == nil && p.Status.Phase == corev1.PodFailed {
-			t.Fatalf("liveness failed the pod: %s", p.Status.Message)
-		}
-		if err == nil && sc.creates.Load() == 2 && side != nil && side.State.Waiting != nil && side.State.Waiting.Reason == "CrashLoopBackOff" {
-			n := sc.creates.Load()
-			time.Sleep(200 * time.Millisecond)
-			if got := sc.creates.Load(); got != n {
-				t.Fatalf("creates %d -> %d during crash backoff", n, got)
-			}
-			if e.slots.Used() != 1 || rt.Running() != 1 || rt.Starts() != 1 {
-				t.Fatalf("slots=%d running=%d starts=%d, backoff dropped the VM", e.slots.Used(), rt.Running(), rt.Starts())
-			}
-			if !strings.Contains(side.State.Waiting.Message, "log") {
-				t.Fatalf("backoff message %q", side.State.Waiting.Message)
-			}
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
+	p := waitPhase(t, e, "default", "side", corev1.PodFailed)
+	if sc.creates.Load() != 1 || rt.Starts() != 1 {
+		t.Fatalf("creates=%d starts=%d message=%q", sc.creates.Load(), rt.Starts(), p.Status.Message)
 	}
-	p, _ := e.Get("default", "side")
-	t.Fatalf("liveness probe was not executed or did not enter crash backoff: creates=%d stops=%d %+v", sc.creates.Load(), sc.stops.Load(), containerStatus(p, "log"))
+	waitVMReaped(t, e, rt, "side", "uid-live-bo")
 }
 
 func TestSidecarLivenessWithoutStopFailsPod(t *testing.T) {
@@ -548,14 +509,11 @@ func TestSidecarLivenessAndReadinessWaitForStartup(t *testing.T) {
 		t.Fatal("startup probe did not hold the sidecar")
 	}
 	sc.gate("boot").Store(false)
-	deadline = time.Now().Add(4 * time.Second)
-	for time.Now().Before(deadline) {
-		if sc.calls("live").Load() > 0 && sc.stops.Load() > 0 && rt.Starts() == 1 && e.slots.Used() == 1 {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
+	p := waitPhase(t, e, "default", "side", corev1.PodFailed)
+	if sc.calls("live").Load() == 0 || sc.stops.Load() == 0 || rt.Starts() != 1 {
+		t.Fatalf("liveness after startup: boot=%d live=%d ready=%d stops=%d starts=%d message=%q", sc.calls("boot").Load(), sc.calls("live").Load(), sc.calls("ready").Load(), sc.stops.Load(), rt.Starts(), p.Status.Message)
 	}
-	t.Fatalf("liveness did not run after startup passed: boot=%d live=%d ready=%d stops=%d", sc.calls("boot").Load(), sc.calls("live").Load(), sc.calls("ready").Load(), sc.stops.Load())
+	waitVMReaped(t, e, rt, "side", "uid-gate")
 }
 
 func TestSidecarLivenessInitialDelay(t *testing.T) {
@@ -599,17 +557,10 @@ func TestSidecarLivenessTimeoutCountsAsFailure(t *testing.T) {
 	case <-time.After(800 * time.Millisecond):
 		t.Fatal("liveness probe was not executed")
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if sc.stops.Load() > 0 {
-			if rt.Starts() != 1 || e.slots.Used() != 1 {
-				t.Fatalf("slots=%d starts=%d", e.slots.Used(), rt.Starts())
-			}
-			return
-		}
-		time.Sleep(15 * time.Millisecond)
+	p := waitPhase(t, e, "default", "side", corev1.PodFailed)
+	if sc.stops.Load() == 0 || rt.Starts() != 1 || e.slots.Used() != 0 {
+		t.Fatalf("stops=%d starts=%d slots=%d message=%q", sc.stops.Load(), rt.Starts(), e.slots.Used(), p.Status.Message)
 	}
-	t.Fatalf("timed out liveness probe was not a failure: stops=%d execs=%d", sc.stops.Load(), sc.execs.Load())
 }
 
 func TestSidecarReadinessHTTP(t *testing.T) {
@@ -713,26 +664,11 @@ func TestSidecarLivenessTCPRestarts(t *testing.T) {
 	if err := e.Create(context.Background(), pod, Credentials{}); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(4 * time.Second)
-	for time.Now().Before(deadline) {
-		p, err := e.Get("default", "side")
-		if err == nil && p.Status.Phase == corev1.PodFailed {
-			t.Fatalf("TCP liveness failed the pod: %s", p.Status.Message)
-		}
-		side := (*corev1.ContainerStatus)(nil)
-		if err == nil {
-			side = containerStatus(p, "log")
-		}
-		if err == nil && side != nil && side.RestartCount >= 1 {
-			if e.slots.Used() != 1 || rt.Running() != 1 || rt.Starts() != 1 {
-				t.Fatalf("slots=%d running=%d starts=%d", e.slots.Used(), rt.Running(), rt.Starts())
-			}
-			return
-		}
-		time.Sleep(15 * time.Millisecond)
+	p := waitPhase(t, e, "default", "side", corev1.PodFailed)
+	if rt.Starts() != 1 || !strings.Contains(p.Status.Message, "in-place restart") {
+		t.Fatalf("starts=%d message=%q", rt.Starts(), p.Status.Message)
 	}
-	p, _ := e.Get("default", "side")
-	t.Fatalf("TCP liveness probe was not executed or did not restart: %+v", containerStatus(p, "log"))
+	waitVMReaped(t, e, rt, "side", "uid-tcp-live")
 }
 
 // manualClock is the test clock. Advance moves it and fires timers whose

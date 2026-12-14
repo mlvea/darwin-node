@@ -38,13 +38,13 @@ func TestKubeletConformance(t *testing.T) {
 	}{
 		// PR #34 (5101433): LastTransitionTime moves only when the condition flips.
 		{"ready-transition-time", caseReadyTransition},
-		// PR #17 (5ef9033): liveness failure restarts Always, OnFailure, and the empty policy.
+		// Liveness failure ends the pod. The VM is not started again.
 		{"liveness-restart-policy", caseLivenessRestarts},
 		// PR #17: RestartPolicy Never fails the pod and frees the slot.
 		{"liveness-never-fails", caseLivenessNever},
-		// PR #17: the CrashLoop delay returns to 10s after 10m healthy. The count does not.
+		// A liveness failure does not arm a restart backoff.
 		{"liveness-backoff-resets", caseLivenessBackoffResets},
-		// PR #17: a liveness restart clears Started until the startup probe passes again.
+		// A liveness failure after startup ends the pod. Started is not cleared by a second boot.
 		{"liveness-clears-started", caseLivenessClearsStarted},
 		// PR #34: a Succeeded Never pod stays Succeeded across a process restart.
 		{"node-restart-keeps-succeeded", caseNodeRestartKeepsSucceeded},
@@ -67,7 +67,7 @@ func TestKubeletConformance(t *testing.T) {
 		// Init containers run in order, and a failure never boots the VM.
 		{"init-order", caseInitOrder},
 		{"init-failure-skips-vm", caseInitFailure},
-		// PR #27 (080b5e9): workload exit follows restartPolicy.
+		// A guest exit finishes the pod. Exit 0 succeeds. A non-zero code fails it.
 		{"workload-exit-policy", caseWorkloadExit},
 		// PR #27: phase walks Pending, Running, then a terminal phase, and stays there.
 		{"phase-monotonic", casePhaseMonotonic},
@@ -81,7 +81,7 @@ func TestKubeletConformance(t *testing.T) {
 		{"image-pull-backoff", caseImagePullBackoff},
 		// PR #34: a failed boot backs off, releases the slot, then reaches Running.
 		{"boot-backoff", caseBootBackoff},
-		// PR #16 (7a0ae3f) and PR #17: sidecar CrashLoop holds the slot; Never frees it.
+		// A sidecar exit that would have restarted fails the pod and frees the slot.
 		{"sidecar-crashloop", caseSidecarCrashLoop},
 		{"sidecar-never-fails", caseSidecarNever},
 	}
@@ -155,24 +155,13 @@ func caseLivenessRestarts(t *testing.T) {
 			pod := h.pod("lv-"+tc.name, "uid-lv-"+tc.name, tc.policy)
 			pod.Spec.Containers[0].LivenessProbe = execProbe("exit 1", 3600)
 			h.create(pod)
-			h.wait("default", pod.Name, "crash loop", func(p *corev1.Pod) bool {
-				return p.Status.Phase == corev1.PodRunning && p.Status.Reason == "CrashLoopBackOff"
-			})
+			p := h.waitPhase("default", pod.Name, corev1.PodFailed)
 			if h.starts() != 1 {
-				t.Fatalf("starts=%d before the 10s delay", h.starts())
+				t.Fatalf("starts=%d, liveness started the VM again", h.starts())
 			}
-			h.waitArmed()
-			h.clk.Advance(10*time.Second - time.Millisecond)
-			h.holdStarts(1, 25*time.Millisecond)
-			h.clk.Advance(time.Millisecond)
-			got := h.wait("default", pod.Name, "restarted", func(p *corev1.Pod) bool {
-				return p.Status.Phase == corev1.PodRunning && restartCount(p) == 1 && h.starts() == 2
-			})
-			if got.Status.Phase == corev1.PodFailed {
-				t.Fatalf("liveness failed the pod: %s", statusLine(got))
-			}
-			if h.e.Slots().Used() != 1 || h.rt.Running() != 1 {
-				t.Fatalf("slots=%d running=%d, CrashLoop released the VM", h.e.Slots().Used(), h.rt.Running())
+			h.waitReleased()
+			if !strings.Contains(p.Status.Message, "liveness probe failed") {
+				t.Fatalf("message %q", p.Status.Message)
 			}
 		})
 	}
@@ -194,84 +183,37 @@ func caseLivenessNever(t *testing.T) {
 }
 
 func caseLivenessBackoffResets(t *testing.T) {
-	var samples atomic.Int32
-	engine.SetProbeObserver(func(kind string, _ time.Duration, _ error) {
-		if kind == "liveness" {
-			samples.Add(1)
-		}
-	})
-	t.Cleanup(func() { engine.SetProbeObserver(nil) })
-
-	flag := filepath.Join(t.TempDir(), "live")
 	h := newHarness(t, harnessOpt{})
 	pod := h.pod("reset", "uid-reset", corev1.RestartPolicyAlways)
-	pod.Spec.Containers[0].LivenessProbe = execProbe("test -f "+strconv.Quote(flag), 3600)
+	pod.Spec.Containers[0].LivenessProbe = execProbe("exit 1", 3600)
 	h.create(pod)
-	h.wait("default", "reset", "first backoff", func(p *corev1.Pod) bool {
-		return p.Status.Reason == "CrashLoopBackOff" && h.starts() == 1
-	})
-	h.waitArmed()
-	h.clk.Advance(10*time.Second - time.Millisecond)
-	h.holdStarts(1, 25*time.Millisecond)
-	h.clk.Advance(time.Millisecond)
-	h.wait("default", "reset", "first restart", func(p *corev1.Pod) bool {
-		return h.starts() == 2 && restartCount(p) == 1 && p.Status.Phase == corev1.PodRunning
-	})
-
-	if err := os.WriteFile(flag, []byte("ok"), 0o644); err != nil {
-		t.Fatal(err)
+	h.waitPhase("default", "reset", corev1.PodFailed)
+	if h.starts() != 1 {
+		t.Fatalf("starts=%d, liveness armed a restart", h.starts())
 	}
-	h.waitArmed()
-	seen := samples.Load()
-	h.clk.Advance(time.Millisecond)
-	waitSamples(t, &samples, seen)
-
-	// Ten minutes without a restart is the kubelet healthy window. The
-	// probe period is an hour, so this advance must not sample liveness.
-	h.waitArmed()
-	seen = samples.Load()
-	h.clk.Advance(10 * time.Minute)
-	h.holdStarts(2, 20*time.Millisecond)
-	if samples.Load() != seen {
-		t.Fatal("liveness ran during the healthy window")
-	}
-	if err := os.Remove(flag); err != nil {
-		t.Fatal(err)
-	}
-	h.clk.Advance(time.Hour)
-	waitSamples(t, &samples, seen)
-	h.wait("default", "reset", "backoff after the window", func(p *corev1.Pod) bool {
-		return p.Status.Reason == "CrashLoopBackOff" && h.starts() == 2
-	})
-	h.waitArmed()
-	// A delay that was still 20s would not fire. The window puts it back at 10s.
-	h.clk.Advance(10*time.Second - time.Millisecond)
-	h.holdStarts(2, 25*time.Millisecond)
-	h.clk.Advance(time.Millisecond)
-	got := h.wait("default", "reset", "delay reset to 10s", func(p *corev1.Pod) bool {
-		return h.starts() == 3 && restartCount(p) == 2 && p.Status.Phase == corev1.PodRunning
-	})
-	if restartCount(got) == 0 {
-		t.Fatal("the healthy window cleared the restart count")
-	}
+	h.waitReleased()
 }
 
 func caseLivenessClearsStarted(t *testing.T) {
 	h := newHarness(t, harnessOpt{})
 	pod := h.pod("started", "uid-started", corev1.RestartPolicyAlways)
 	pod.Spec.Containers[0].StartupProbe = execProbe("exit 0", 3600)
-	pod.Spec.Containers[0].LivenessProbe = execProbe("exit 1", 3600)
+	live := execProbe("exit 1", 3600)
+	live.InitialDelaySeconds = 3600
+	pod.Spec.Containers[0].LivenessProbe = live
 	h.create(pod)
-	h.wait("default", "started", "crash loop", func(p *corev1.Pod) bool {
-		return p.Status.Reason == "CrashLoopBackOff" && containerStarted(p)
+	h.wait("default", "started", "startup passed", func(p *corev1.Pod) bool {
+		return containerStarted(p) && p.Status.Phase == corev1.PodRunning
 	})
-	h.waitArmed()
-	h.clk.Advance(10 * time.Second)
-	// The next startup sample is a virtual millisecond away. Leaving the
-	// clock there keeps Started false, which is the bit a restart must clear.
-	h.wait("default", "started", "started cleared", func(p *corev1.Pod) bool {
-		return restartCount(p) == 1 && p.Status.Phase == corev1.PodRunning && !containerStarted(p)
-	})
+	h.clk.Advance(time.Hour)
+	p := h.waitPhase("default", "started", corev1.PodFailed)
+	if h.starts() != 1 {
+		t.Fatalf("starts=%d, liveness started the VM again", h.starts())
+	}
+	if !strings.Contains(p.Status.Message, "liveness probe failed") {
+		t.Fatalf("message %q", p.Status.Message)
+	}
+	h.waitReleased()
 }
 
 func caseNodeRestartKeepsSucceeded(t *testing.T) {
@@ -519,11 +461,11 @@ func caseWorkloadExit(t *testing.T) {
 	}{
 		{"never-zero", corev1.RestartPolicyNever, 0, false, true},
 		{"on-failure-zero", corev1.RestartPolicyOnFailure, 0, false, true},
-		{"always-zero", corev1.RestartPolicyAlways, 0, true, false},
-		{"empty-zero", "", 0, true, false},
+		{"always-zero", corev1.RestartPolicyAlways, 0, false, true},
+		{"empty-zero", "", 0, false, true},
 		{"never-nonzero", corev1.RestartPolicyNever, 7, false, false},
-		{"on-failure-nonzero", corev1.RestartPolicyOnFailure, 7, true, false},
-		{"always-nonzero", corev1.RestartPolicyAlways, 7, true, false},
+		{"on-failure-nonzero", corev1.RestartPolicyOnFailure, 7, false, false},
+		{"always-nonzero", corev1.RestartPolicyAlways, 7, false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -731,6 +673,7 @@ func caseBootBackoff(t *testing.T) {
 		return p.Status.Phase == corev1.PodPending &&
 			strings.Contains(p.Status.Message, "back-off") &&
 			strings.Contains(p.Status.Message, "VM boot") &&
+			disruptionReason(p) == engine.ReasonDisruptionVMStartFailed &&
 			h.e.Slots().Used() == 0 &&
 			h.starts() == 0
 	})
@@ -738,7 +681,7 @@ func caseBootBackoff(t *testing.T) {
 	// The first delay is 1s before jitter, and jitter stays inside that second.
 	h.clk.Advance(time.Second)
 	h.wait("default", "boot", "booted", func(p *corev1.Pod) bool {
-		return p.Status.Phase == corev1.PodRunning && h.starts() == 1 && h.e.Slots().Used() == 1
+		return p.Status.Phase == corev1.PodRunning && h.starts() == 1 && h.e.Slots().Used() == 1 && disruptionReason(p) == ""
 	})
 }
 
@@ -748,23 +691,13 @@ func caseSidecarCrashLoop(t *testing.T) {
 	pod := h.pod("side", "uid-side", corev1.RestartPolicyAlways)
 	pod.Spec.Containers = append(pod.Spec.Containers, corev1.Container{Name: "helper", Image: "example.invalid/side:1"})
 	h.create(pod)
-	h.wait("default", "side", "first restart", func(p *corev1.Pod) bool {
-		return p.Status.Phase == corev1.PodRunning && sc.Creates("helper") == 2
-	})
-	h.waitArmed()
-	// The sidecar backoff is wall-clock client-go. An hour of virtual time
-	// wakes the watch while that 10s window is still open, so it must not
-	// create the container again.
-	h.clk.Advance(time.Hour)
-	p := h.wait("default", "side", "holding", func(p *corev1.Pod) bool {
-		cs := findContainer(p, "helper")
-		return cs != nil && cs.State.Waiting != nil && cs.State.Waiting.Reason == "CrashLoopBackOff"
-	})
-	if sc.Creates("helper") != 2 {
-		t.Fatalf("creates=%d, the sidecar restarted inside its backoff", sc.Creates("helper"))
+	p := h.waitPhase("default", "side", corev1.PodFailed)
+	if sc.Creates("helper") != 1 {
+		t.Fatalf("creates=%d, the sidecar was started again", sc.Creates("helper"))
 	}
-	if p.Status.Phase != corev1.PodRunning || h.e.Slots().Used() != 1 || h.rt.Running() != 1 {
-		t.Fatalf("phase %s slots=%d running=%d", p.Status.Phase, h.e.Slots().Used(), h.rt.Running())
+	h.waitReleased()
+	if !strings.Contains(p.Status.Message, "in-place restart") {
+		t.Fatalf("message %q", p.Status.Message)
 	}
 }
 
@@ -782,6 +715,18 @@ func caseSidecarNever(t *testing.T) {
 	if !strings.Contains(p.Status.Message, "exited") {
 		t.Fatalf("message %q", p.Status.Message)
 	}
+}
+
+func disruptionReason(p *corev1.Pod) string {
+	if p == nil {
+		return ""
+	}
+	for _, c := range p.Status.Conditions {
+		if c.Type == corev1.DisruptionTarget && c.Status == corev1.ConditionTrue {
+			return c.Reason
+		}
+	}
+	return ""
 }
 
 func execProbe(script string, period int32) *corev1.Probe {
@@ -901,18 +846,6 @@ func mustPort(t *testing.T, raw string) int32 {
 		t.Fatal(err)
 	}
 	return int32(n)
-}
-
-func waitSamples(t *testing.T, n *atomic.Int32, prev int32) {
-	t.Helper()
-	deadline := time.Now().Add(wallBudget)
-	for time.Now().Before(deadline) {
-		if n.Load() > prev {
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatalf("probe samples stayed at %d", prev)
 }
 
 func phaseNames(in []corev1.PodPhase) []string {

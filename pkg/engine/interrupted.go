@@ -134,6 +134,10 @@ func (e *Engine) insertSettledLocked(pod *corev1.Pod) (reason, message string) {
 	if phase == corev1.PodFailed {
 		rec.guestExit = exitCode
 	}
+	if reason == ReasonHostRebooted {
+		rec.disruptionReason = ReasonDisruptionHostRebooted
+		rec.disruptionMessage = disruptionMessage("the host rebooted")
+	}
 	if cp.Status.StartTime != nil {
 		st := *cp.Status.StartTime
 		rec.startedAt = &st

@@ -401,6 +401,9 @@ func TestSupervisorLostPodStatus(t *testing.T) {
 	waitSupRunning(t, e, "die")
 	sup.srv.SeverConnections()
 	p := waitFailedReason(t, e, "die", "supervisor lost")
+	if c, ok := disruptionCond(p); !ok || c.Status != corev1.ConditionTrue || c.Reason != ReasonDisruptionSupervisorLost {
+		t.Fatalf("disruption %+v", c)
+	}
 	if strings.Contains(p.Status.Message, "unexpectedly") || strings.Contains(p.Status.Reason, "VMFailed") {
 		t.Fatalf("generic VM failure text: reason %q message %q", p.Status.Reason, p.Status.Message)
 	}

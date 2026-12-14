@@ -10,8 +10,7 @@ import (
 
 // CreateOptions is what the engine knows about a pod and the runtime does
 // not. It travels on the Create context so Runtime.Create keeps its
-// signature. Docker keeps the last options for a pod and uses them when a
-// restart calls Create without them.
+// signature.
 type CreateOptions struct {
 	AllowedHostPaths []string
 	ConfigMaps       map[string]*corev1.ConfigMap

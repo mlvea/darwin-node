@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/mlvea/darwin-node/pkg/event"
 	"github.com/mlvea/darwin-node/pkg/sidecar"
 
 	corev1 "k8s.io/api/core/v1"
@@ -28,14 +27,6 @@ const (
 type sidecarWait struct {
 	reason  string
 	message string
-}
-
-// sidecarExitMark latches the time we first saw a termination that did not
-// carry its own finish time, so the backoff window can elapse.
-type sidecarExitMark struct {
-	id   string
-	code int
-	at   time.Time
 }
 
 func sidecarContainerStatuses(containers []corev1.Container, cached []sidecar.Status, restarts map[string]int32, last map[string]*corev1.ContainerStateTerminated, start map[string]*sidecarStartState, waits map[string]sidecarWait) []corev1.ContainerStatus {
@@ -204,13 +195,9 @@ func (e *Engine) noteSidecarExit(rec *podRecord) bool {
 	return true
 }
 
-// restartExitedSidecars starts sidecars whose policy says to try again.
-// Create is the runtime's restart: Docker starts the existing container, and
-// the fake runtime replaces that container's status. A Create error fails
-// the pod and releases the VM slot. The caller must stop when this is false.
-// Repeated exits use the kubelet CrashLoopBackOff delays (10s, 20s, up to
-// 5m). The pod stays Running. Kubelet does not evict it, so the VM slot
-// stays held until the pod is deleted. The 2-VM cap is unchanged.
+// restartExitedSidecars fails the pod when a sidecar exit would have
+// started that container again. The VM slot is released with the pod.
+// The caller must stop when this is false.
 func (e *Engine) restartExitedSidecars(ctx context.Context, rec *podRecord) bool {
 	rec.mu.Lock()
 	if rec.pod == nil || len(rec.pod.Spec.Containers) < 2 {
@@ -222,140 +209,26 @@ func (e *Engine) restartExitedSidecars(ctx context.Context, rec *podRecord) bool
 		return true
 	}
 	pod := rec.pod.DeepCopy()
-	volRoot := rec.volRoot
 	statuses := append([]sidecar.Status(nil), rec.sidecarStatuses...)
 	rec.mu.Unlock()
-
+	if ctx != nil && ctx.Err() != nil {
+		return false
+	}
 	byName := make(map[string]sidecar.Status, len(statuses))
 	for _, st := range statuses {
 		byName[st.Name] = st
 	}
-	restarted := false
 	for _, c := range pod.Spec.Containers[1:] {
 		st, ok := byName[c.Name]
-		if ok && st.State == "running" {
-			e.clearSidecarHold(rec, c.Name)
-		}
 		if !ok || st.State != "terminated" || !sidecarShouldRestart(pod.Spec.RestartPolicy, st.ExitCode) {
-			if ok && st.State == "terminated" {
-				e.clearSidecarHold(rec, c.Name)
-			}
 			continue
 		}
-		finished := e.sidecarFinishedAt(rec, c.Name, st)
-		key := string(pod.UID) + "/" + c.Name
-		if e.sidecarBackOff != nil && e.sidecarBackOff.IsInBackOffSince(key, finished) {
-			delay := e.sidecarBackOff.Get(key)
-			if delay <= 0 {
-				delay = sidecarRestartBackoff
-			}
-			msg := fmt.Sprintf("back-off %s restarting failed container=%s pod=%s/%s", delay, c.Name, pod.Namespace, pod.Name)
-			e.holdSidecar(ctx, rec, c.Name, st, msg)
-			continue
+		err := fmt.Errorf("sidecar %s exited %d; in-place restart is not supported", c.Name, st.ExitCode)
+		if st.Error != "" {
+			err = fmt.Errorf("sidecar %s exited %d; in-place restart is not supported: %s", c.Name, st.ExitCode, st.Error)
 		}
-		if ctx.Err() != nil || !podActive(rec) {
-			return false
-		}
-		if err := e.sidecar.Create(ctx, pod, c, volRoot); err != nil {
-			if ctx.Err() != nil || !podActive(rec) {
-				return false
-			}
-			e.fail(rec, fmt.Errorf("sidecar %s restart: %w", c.Name, err))
-			return false
-		}
-		// Create may have started the container after Delete cancelled.
-		// Leave it for RemovePod, which runs once this watch returns.
-		if ctx.Err() != nil || !podActive(rec) {
-			return false
-		}
-		if e.sidecarBackOff != nil {
-			e.sidecarBackOff.Next(key, finished)
-		}
-		e.clearSidecarHold(rec, c.Name)
-		e.noteSidecarRestarted(rec, c.Name, st)
-		rec.mu.Lock()
-		if rec.sidecarRestarts == nil {
-			rec.sidecarRestarts = map[string]int32{}
-		}
-		if rec.sidecarLastExit == nil {
-			rec.sidecarLastExit = map[string]*corev1.ContainerStateTerminated{}
-		}
-		rec.sidecarRestarts[c.Name]++
-		rec.sidecarLastExit[c.Name] = sidecarLastTerm(st)
-		rec.mu.Unlock()
-		e.events.Normal(ctx, event.ReasonStarted, fmt.Sprintf("sidecar %s restarted", c.Name))
-		restarted = true
-	}
-	if restarted {
-		e.refreshSidecarStatus(ctx, rec)
+		e.fail(rec, err)
+		return false
 	}
 	return true
-}
-
-func sidecarLastTerm(st sidecar.Status) *corev1.ContainerStateTerminated {
-	reason := "Error"
-	if st.ExitCode == 0 {
-		reason = "Completed"
-	}
-	term := &corev1.ContainerStateTerminated{ExitCode: int32(st.ExitCode), Reason: reason, Message: st.Error}
-	if !st.FinishedAt.IsZero() {
-		term.FinishedAt = metav1.NewTime(st.FinishedAt)
-	}
-	return term
-}
-
-func (e *Engine) sidecarFinishedAt(rec *podRecord, name string, st sidecar.Status) time.Time {
-	if !st.FinishedAt.IsZero() {
-		return st.FinishedAt
-	}
-	rec.mu.Lock()
-	defer rec.mu.Unlock()
-	if rec.sidecarExitAt == nil {
-		rec.sidecarExitAt = map[string]sidecarExitMark{}
-	}
-	mark, ok := rec.sidecarExitAt[name]
-	if ok && mark.id == st.ID && mark.code == st.ExitCode && !mark.at.IsZero() {
-		return mark.at
-	}
-	mark = sidecarExitMark{id: st.ID, code: st.ExitCode, at: time.Now()}
-	rec.sidecarExitAt[name] = mark
-	return mark.at
-}
-
-// noteSidecarRestarted starts a new backoff window when the runtime did not
-// report a finish time. The same container id would otherwise stay measured
-// from the original exit.
-func (e *Engine) noteSidecarRestarted(rec *podRecord, name string, st sidecar.Status) {
-	if !st.FinishedAt.IsZero() {
-		return
-	}
-	rec.mu.Lock()
-	defer rec.mu.Unlock()
-	if rec.sidecarExitAt == nil {
-		rec.sidecarExitAt = map[string]sidecarExitMark{}
-	}
-	rec.sidecarExitAt[name] = sidecarExitMark{id: st.ID, code: st.ExitCode, at: time.Now()}
-}
-
-func (e *Engine) holdSidecar(ctx context.Context, rec *podRecord, name string, st sidecar.Status, msg string) {
-	rec.mu.Lock()
-	if rec.sidecarWait == nil {
-		rec.sidecarWait = map[string]sidecarWait{}
-	}
-	if rec.sidecarLastExit == nil {
-		rec.sidecarLastExit = map[string]*corev1.ContainerStateTerminated{}
-	}
-	prev := rec.sidecarWait[name]
-	rec.sidecarWait[name] = sidecarWait{reason: crashLoopBackOffReason, message: msg}
-	rec.sidecarLastExit[name] = sidecarLastTerm(st)
-	rec.mu.Unlock()
-	if prev.message != msg {
-		e.events.Warn(ctx, event.ReasonBackOff, msg)
-	}
-}
-
-func (e *Engine) clearSidecarHold(rec *podRecord, name string) {
-	rec.mu.Lock()
-	delete(rec.sidecarWait, name)
-	rec.mu.Unlock()
 }

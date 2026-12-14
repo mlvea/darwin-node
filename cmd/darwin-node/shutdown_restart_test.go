@@ -163,13 +163,18 @@ func newSignalEng(t *testing.T, rt runtime.Runtime, sc sidecar.Runtime) *engine.
 	return eng
 }
 
-func waitSignalEntered(t *testing.T, entered <-chan struct{}, what string) {
+func waitEngFailed(t *testing.T, e *engine.Engine, ns, name string) {
 	t.Helper()
-	select {
-	case <-entered:
-	case <-time.After(20 * time.Second):
-		t.Fatalf("%s did not start", what)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		p, err := e.Get(ns, name)
+		if err == nil && p.Status.Phase == corev1.PodFailed {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
+	p, _ := e.Get(ns, name)
+	t.Fatalf("%s/%s did not fail: %+v", ns, name, p)
 }
 
 func TestGracefulDuringSidecarRestartRemovesTheContainer(t *testing.T) {
@@ -178,7 +183,10 @@ func TestGracefulDuringSidecarRestartRemovesTheContainer(t *testing.T) {
 	if err := eng.Create(context.Background(), signalHybrid("a", "uid-sig-hy"), engine.Credentials{}); err != nil {
 		t.Fatal(err)
 	}
-	waitSignalEntered(t, sc.entered, "sidecar restart")
+	waitEngFailed(t, eng, "default", "a")
+	if sc.creates != 1 {
+		t.Fatalf("creates=%d, the sidecar was started again", sc.creates)
+	}
 
 	gate := newShutdownGate()
 	gate.bind(eng)
@@ -207,7 +215,10 @@ func TestSecondSignalDuringLivenessRestartStopsTheVM(t *testing.T) {
 	if err := eng.Create(context.Background(), signalLivenessPod("a", "uid-sig-lv"), engine.Credentials{}); err != nil {
 		t.Fatal(err)
 	}
-	waitSignalEntered(t, entered, "liveness restart")
+	waitEngFailed(t, eng, "default", "a")
+	if rt.Starts() != 1 {
+		t.Fatalf("starts=%d, liveness started the VM again", rt.Starts())
+	}
 
 	gate := newShutdownGate()
 	gate.bind(eng)

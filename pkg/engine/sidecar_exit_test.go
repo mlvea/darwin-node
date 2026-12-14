@@ -194,9 +194,10 @@ func TestHybridSidecarExitClearsPodReady(t *testing.T) {
 		name   string
 		policy corev1.RestartPolicy
 		code   int
+		fail   bool
 	}{
-		{name: "always", policy: corev1.RestartPolicyAlways, code: 1},
-		{name: "on-failure", policy: corev1.RestartPolicyOnFailure, code: 1},
+		{name: "always", policy: corev1.RestartPolicyAlways, code: 1, fail: true},
+		{name: "on-failure", policy: corev1.RestartPolicyOnFailure, code: 1, fail: true},
 		{name: "never-zero", policy: corev1.RestartPolicyNever, code: 0},
 	}
 	for _, tc := range cases {
@@ -206,9 +207,17 @@ func TestHybridSidecarExitClearsPodReady(t *testing.T) {
 			sc := &exitSidecar{}
 			sc.set(sidecar.Status{Name: "log", State: "terminated", ExitCode: tc.code, ID: "mem://log"})
 			e := sidecarEngine(t, rt, sc)
-			pod := withPassingReadiness(hybridPod("hy", "uid-hy", tc.policy))
+			pod := withPassingReadiness(hybridPod("hy", "uid-hy-"+tc.name, tc.policy))
 			if err := e.Create(context.Background(), pod, Credentials{}); err != nil {
 				t.Fatal(err)
+			}
+			if tc.fail {
+				p := waitPhase(t, e, "default", "hy", corev1.PodFailed)
+				if !strings.Contains(p.Status.Message, "in-place restart") {
+					t.Fatalf("message %q", p.Status.Message)
+				}
+				waitVMReaped(t, e, rt, "hy", "uid-hy-"+tc.name)
+				return
 			}
 			deadline := time.Now().Add(5 * time.Second)
 			var got *corev1.Pod
@@ -255,26 +264,11 @@ func TestHybridSidecarExitAfterRunningClearsPodReady(t *testing.T) {
 	}
 	waitRunningReady(t, e, "hy", nil)
 	sc.set(sidecar.Status{Name: "log", ID: "mem://log", State: "terminated", ExitCode: 1})
-	deadline := time.Now().Add(5 * time.Second)
-	var got *corev1.Pod
-	for time.Now().Before(deadline) {
-		p, err := e.Get("default", "hy")
-		if err == nil && p.Status.Phase == corev1.PodFailed {
-			t.Fatalf("Always must not fail the pod: %s", p.Status.Message)
-		}
-		if err == nil && p.Status.Phase == corev1.PodRunning && !podReady(p) {
-			got = p
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
+	p := waitPhase(t, e, "default", "hy", corev1.PodFailed)
+	if !strings.Contains(p.Status.Message, "in-place restart") {
+		t.Fatalf("message %q", p.Status.Message)
 	}
-	if got == nil {
-		t.Fatal("PodReady stayed true after the sidecar exited")
-	}
-	assertSidecarNotReady(t, got, 1)
-	if e.slots.Used() != 1 || rt.Running() != 1 {
-		t.Fatalf("slots=%d running=%d, exited Always sidecar must keep the VM", e.slots.Used(), rt.Running())
-	}
+	waitVMReaped(t, e, rt, "hy", "uid-hy")
 }
 
 func TestHybridSidecarNonZeroExitOnNeverFailsPod(t *testing.T) {

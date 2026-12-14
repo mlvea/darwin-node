@@ -22,10 +22,10 @@ import (
 	k8stypes "k8s.io/apimachinery/pkg/types"
 )
 
-// TestGuestIdentityUniqueness boots six identities on one node: two pods
-// one after another, two pods at once on the two VM slots, and one pod
-// whose liveness probe restarts the VM twice. Host entropy and guest
-// samples are pairwise distinct across every boot, including the restarts.
+// TestGuestIdentityUniqueness boots six identities on one node: four pods
+// one after another and two pods at once on the two VM slots. A VM is not
+// restarted in place, so each identity is a separate boot. Host entropy
+// and guest samples are pairwise distinct across every boot.
 func TestGuestIdentityUniqueness(t *testing.T) {
 	leaks := goleak.IgnoreCurrent()
 	before := contractFDBefore(t)
@@ -53,30 +53,14 @@ func TestGuestIdentityUniqueness(t *testing.T) {
 	deletePod(t, e, "con-b")
 	waitContractSlots(t, e, rt, 0)
 
-	re := contractPod("reseed", "uid-reseed")
-	re.Spec.RestartPolicy = corev1.RestartPolicyAlways
-	re.Spec.Containers[0].LivenessProbe = &corev1.Probe{
-		ProbeHandler: corev1.ProbeHandler{
-			Exec: &corev1.ExecAction{Command: []string{"/bin/false"}},
-		},
-		PeriodSeconds:    1,
-		TimeoutSeconds:   1,
-		FailureThreshold: 1,
-		SuccessThreshold: 1,
-	}
-	startPod(t, e, re)
-	waitContractPhase(t, e, "reseed", corev1.PodRunning, 15*time.Second)
-	// The first two restarts wait 10s and then 20s. The third Adopt is the
-	// second restart. Delete before the next 40s backoff.
-	waitAdoptCount(t, rt, "uid-reseed", 3, 75*time.Second)
-	p, err := e.Get("default", "reseed")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p.Status.Phase == corev1.PodFailed {
-		t.Fatalf("restart failed the pod: %s", p.Status.Message)
-	}
-	deletePod(t, e, "reseed")
+	startPod(t, e, contractPod("seq-c", "uid-seq-c"))
+	waitContractPhase(t, e, "seq-c", corev1.PodRunning, 15*time.Second)
+	deletePod(t, e, "seq-c")
+	waitContractSlots(t, e, rt, 0)
+
+	startPod(t, e, contractPod("seq-d", "uid-seq-d"))
+	waitContractPhase(t, e, "seq-d", corev1.PodRunning, 15*time.Second)
+	deletePod(t, e, "seq-d")
 	waitContractSlots(t, e, rt, 0)
 
 	events := rt.AdoptEvents()
@@ -259,25 +243,6 @@ func sawMethod(methods []string, want string) bool {
 		}
 	}
 	return false
-}
-
-func waitAdoptCount(t *testing.T, rt *simvz.Runtime, uid string, n int, budget time.Duration) {
-	t.Helper()
-	deadline := time.Now().Add(budget)
-	var got int
-	for time.Now().Before(deadline) {
-		got = 0
-		for _, ev := range rt.AdoptEvents() {
-			if ev.UID == uid {
-				got++
-			}
-		}
-		if got >= n {
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	t.Fatalf("uid %s adopt events %d, want %d", uid, got, n)
 }
 
 func pairwiseDistinct(t *testing.T, label string, vals [][]byte) {

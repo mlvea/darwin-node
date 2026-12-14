@@ -184,6 +184,21 @@ func (e *Engine) buildStatusLocked(rec *podRecord) corev1.PodStatus {
 		podReady.Reason = reason
 		podReady.Message = guest.SanitizeGuestText(msg)
 	}
+	conds := append([]corev1.PodCondition{
+		{Type: corev1.PodScheduled, Status: corev1.ConditionTrue, LastTransitionTime: stampTransition(rec, corev1.PodScheduled, corev1.ConditionTrue, now)},
+		boolCond(corev1.PodInitialized, rec.initialized || len(rec.pod.Spec.InitContainers) == 0, now, rec),
+		containersReady,
+		podReady,
+	}, darwin...)
+	if rec.disruptionReason != "" {
+		conds = append(conds, corev1.PodCondition{
+			Type:               corev1.DisruptionTarget,
+			Status:             corev1.ConditionTrue,
+			Reason:             rec.disruptionReason,
+			Message:            rec.disruptionMessage,
+			LastTransitionTime: stampTransition(rec, corev1.DisruptionTarget, corev1.ConditionTrue, now),
+		})
+	}
 	return corev1.PodStatus{
 		Phase:                 rec.phase,
 		Reason:                guest.SanitizeGuestText(rec.reason),
@@ -193,12 +208,7 @@ func (e *Engine) buildStatusLocked(rec *podRecord) corev1.PodStatus {
 		StartTime:             startTime,
 		ContainerStatuses:     statuses,
 		InitContainerStatuses: copyContainerStatuses(rec.initStatuses),
-		Conditions: append([]corev1.PodCondition{
-			{Type: corev1.PodScheduled, Status: corev1.ConditionTrue, LastTransitionTime: stampTransition(rec, corev1.PodScheduled, corev1.ConditionTrue, now)},
-			boolCond(corev1.PodInitialized, rec.initialized || len(rec.pod.Spec.InitContainers) == 0, now, rec),
-			containersReady,
-			podReady,
-		}, darwin...),
+		Conditions:            conds,
 	}
 }
 
