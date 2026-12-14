@@ -58,7 +58,7 @@ func slotCapProvider(t *testing.T) *Provider {
 func slotPod(name, mem string) *corev1.Pod {
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", UID: k8stypes.UID("uid-" + name)},
-		Spec: corev1.PodSpec{Containers: []corev1.Container{{
+		Spec: corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, Containers: []corev1.Container{{
 			Name:  "macos",
 			Image: "local/macos:test",
 			Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{

@@ -51,6 +51,13 @@ type Provider struct {
 	// rejected pods failed admission. They are Failed, hold no slot, and
 	// never start a VM.
 	rejected *admissionLog
+
+	admitMetrics admissionMetrics
+}
+
+// admissionMetrics counts CreatePod rejections. Nil skips the counter.
+type admissionMetrics interface {
+	NoteAdmissionRejection(reason string)
 }
 
 // nodeHealth is the node status probe. CreatePod rejects work while it

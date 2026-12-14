@@ -124,38 +124,6 @@ func (s *restartingSidecar) createsOf(name string) int {
 	return b.creates
 }
 
-func waitSidecarRestarts(t *testing.T, e *Engine, sc *restartingSidecar, podName, container string, creates int) *corev1.Pod {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		p, err := e.Get("default", podName)
-		if err == nil && p.Status.Phase == corev1.PodFailed {
-			t.Fatalf("sidecar restart failed the pod: %s", p.Status.Message)
-		}
-		side := (*corev1.ContainerStatus)(nil)
-		if err == nil {
-			side = containerStatus(p, container)
-		}
-		if err == nil && p.Status.Phase == corev1.PodRunning && podReady(p) &&
-			sc.createsOf(container) >= creates && side != nil && side.RestartCount >= int32(creates-1) &&
-			side.State.Running != nil {
-			return p
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	p, _ := e.Get("default", podName)
-	phase := corev1.PodPhase("missing")
-	ready := false
-	var side *corev1.ContainerStatus
-	if p != nil {
-		phase = p.Status.Phase
-		ready = podReady(p)
-		side = containerStatus(p, container)
-	}
-	t.Fatalf("sidecar %s was not restarted: creates=%d phase=%s ready=%v status=%+v", container, sc.createsOf(container), phase, ready, side)
-	return nil
-}
-
 func TestHybridSidecarRestartsWhenPolicySaysSo(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -171,7 +139,7 @@ func TestHybridSidecarRestartsWhenPolicySaysSo(t *testing.T) {
 			rt := fake.New()
 			sc := newRestartingSidecar()
 			e := sidecarEngine(t, rt, sc)
-			if err := e.Create(context.Background(), hybridPod("hy", "uid-hy", tc.policy), Credentials{}); err != nil {
+			if err := e.Create(context.Background(), hybridPod("hy", "uid-hy-"+tc.name, tc.policy), Credentials{}); err != nil {
 				t.Fatal(err)
 			}
 			waitRunningReady(t, e, "hy", nil)
@@ -179,21 +147,14 @@ func TestHybridSidecarRestartsWhenPolicySaysSo(t *testing.T) {
 				t.Fatalf("creates before exit = %d", sc.createsOf("log"))
 			}
 			sc.kill("log", tc.code)
-			p := waitSidecarRestarts(t, e, sc, "hy", "log", 2)
-			side := containerStatus(p, "log")
-			if side.RestartCount != 1 || side.ContainerID != "mem://log-2" || !statusStarted(side) || !side.Ready {
-				t.Fatalf("restarted sidecar %+v", side)
+			p := waitPhase(t, e, "default", "hy", corev1.PodFailed)
+			if sc.createsOf("log") != 1 {
+				t.Fatalf("creates=%d, the sidecar was started again", sc.createsOf("log"))
 			}
-			if side.LastTerminationState.Terminated == nil || side.LastTerminationState.Terminated.ExitCode != int32(tc.code) {
-				t.Fatalf("last exit %+v, want %d", side.LastTerminationState.Terminated, tc.code)
+			if !strings.Contains(p.Status.Message, "in-place restart") {
+				t.Fatalf("message %q", p.Status.Message)
 			}
-			main := containerStatus(p, "macos")
-			if main == nil || main.RestartCount != 0 || !main.Ready || main.State.Running == nil {
-				t.Fatalf("VM container %+v, sidecar restart must not restart the VM", main)
-			}
-			if e.slots.Used() != 1 || rt.Running() != 1 {
-				t.Fatalf("slots=%d running=%d, sidecar restart changed the VM", e.slots.Used(), rt.Running())
-			}
+			waitVMReaped(t, e, rt, "hy", "uid-hy-"+tc.name)
 		})
 	}
 }
@@ -206,17 +167,14 @@ func TestHybridSidecarExitedBeforeReadyIsRestarted(t *testing.T) {
 	if err := e.Create(context.Background(), hybridPod("hy", "uid-hy", corev1.RestartPolicyAlways), Credentials{}); err != nil {
 		t.Fatal(err)
 	}
-	p := waitSidecarRestarts(t, e, sc, "hy", "log", 2)
-	side := containerStatus(p, "log")
-	if side.ContainerID != "mem://log-2" || side.RestartCount != 1 {
-		t.Fatalf("sidecar %+v", side)
+	p := waitPhase(t, e, "default", "hy", corev1.PodFailed)
+	if sc.createsOf("log") != 1 {
+		t.Fatalf("creates=%d", sc.createsOf("log"))
 	}
-	if side.LastTerminationState.Terminated == nil || side.LastTerminationState.Terminated.ExitCode != 9 {
-		t.Fatalf("last exit %+v", side.LastTerminationState.Terminated)
+	if !strings.Contains(p.Status.Message, "in-place restart") {
+		t.Fatalf("message %q", p.Status.Message)
 	}
-	if e.slots.Used() != 1 || rt.Running() != 1 {
-		t.Fatalf("slots=%d running=%d", e.slots.Used(), rt.Running())
-	}
+	waitVMReaped(t, e, rt, "hy", "uid-hy")
 }
 
 func TestHybridSidecarRestartLeavesSiblingRunning(t *testing.T) {
@@ -230,17 +188,14 @@ func TestHybridSidecarRestartLeavesSiblingRunning(t *testing.T) {
 	}
 	waitRunningReady(t, e, "hy", nil)
 	sc.kill("log", 1)
-	p := waitSidecarRestarts(t, e, sc, "hy", "log", 2)
-	if sc.createsOf("metrics") != 1 {
-		t.Fatalf("metrics creates=%d, healthy sidecar was restarted", sc.createsOf("metrics"))
+	p := waitPhase(t, e, "default", "hy", corev1.PodFailed)
+	if sc.createsOf("log") != 1 || sc.createsOf("metrics") != 1 {
+		t.Fatalf("log creates=%d metrics creates=%d", sc.createsOf("log"), sc.createsOf("metrics"))
 	}
-	metrics := containerStatus(p, "metrics")
-	if metrics == nil || !metrics.Ready || metrics.RestartCount != 0 || metrics.State.Running == nil {
-		t.Fatalf("metrics %+v", metrics)
+	if !strings.Contains(p.Status.Message, "in-place restart") {
+		t.Fatalf("message %q", p.Status.Message)
 	}
-	if e.slots.Used() != 1 || rt.Running() != 1 {
-		t.Fatalf("slots=%d running=%d", e.slots.Used(), rt.Running())
-	}
+	waitVMReaped(t, e, rt, "hy", "uid-hy")
 }
 
 func TestHybridSidecarOnFailureZeroDoesNotRestart(t *testing.T) {
@@ -349,9 +304,8 @@ func TestHybridSidecarRestartFailureReleasesSlot(t *testing.T) {
 	}
 }
 
-// A sidecar that exits on every start must not be started again on each
-// probe tick. Kubelet waits CrashLoopBackOff: the first restart is immediate,
-// then 10s, 20s, doubling to 5m. The VM stays up and keeps its slot.
+// A sidecar that exits on every start fails the pod on the first exit.
+// It is not started again, and the VM slot is released.
 func TestHybridSidecarCrashLoopBacksOff(t *testing.T) {
 	rt := fake.New()
 	sc := newRestartingSidecar()
@@ -362,118 +316,14 @@ func TestHybridSidecarCrashLoopBacksOff(t *testing.T) {
 	if err := e.Create(context.Background(), pod, Credentials{}); err != nil {
 		t.Fatal(err)
 	}
-
-	deadline := time.Now().Add(5 * time.Second)
-	armed := false
-	for time.Now().Before(deadline) {
-		p, err := e.Get("default", "hy")
-		if err == nil && p.Status.Phase == corev1.PodFailed {
-			t.Fatalf("crash loop failed the pod: %s", p.Status.Message)
-		}
-		n := sc.createsOf("log")
-		if err == nil && p.Status.Phase == corev1.PodRunning && n >= 2 {
-			if n != 2 {
-				t.Fatalf("sidecar was started %d times before backoff could apply", n)
-			}
-			armed = true
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	p := waitPhase(t, e, "default", "hy", corev1.PodFailed)
+	if sc.createsOf("log") != 1 || sc.createsOf("metrics") != 1 {
+		t.Fatalf("log creates=%d metrics creates=%d", sc.createsOf("log"), sc.createsOf("metrics"))
 	}
-	if !armed {
-		t.Fatalf("sidecar was not restarted once: creates=%d", sc.createsOf("log"))
+	if !strings.Contains(p.Status.Message, "in-place restart") {
+		t.Fatalf("message %q", p.Status.Message)
 	}
-
-	hold := time.Now().Add(400 * time.Millisecond)
-	saw := false
-	for time.Now().Before(hold) {
-		if n := sc.createsOf("log"); n != 2 {
-			t.Fatalf("sidecar restarted %d times with no backoff", n)
-		}
-		if sc.createsOf("metrics") != 1 {
-			t.Fatalf("metrics creates=%d, the running sidecar was restarted too", sc.createsOf("metrics"))
-		}
-		p, err := e.Get("default", "hy")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if p.Status.Phase != corev1.PodRunning || podReady(p) {
-			t.Fatalf("phase %s ready %v, crash loop must keep the pod Running and not Ready", p.Status.Phase, podReady(p))
-		}
-		side := containerStatus(p, "log")
-		if side != nil && side.State.Waiting != nil && side.State.Waiting.Reason == "CrashLoopBackOff" {
-			if !strings.Contains(side.State.Waiting.Message, "back-off") || !strings.Contains(side.State.Waiting.Message, "log") {
-				t.Fatalf("waiting message %q", side.State.Waiting.Message)
-			}
-			if side.Ready || side.RestartCount != 1 || side.State.Terminated != nil {
-				t.Fatalf("status during backoff %+v", side)
-			}
-			last := side.LastTerminationState.Terminated
-			if last == nil || last.ExitCode != 1 {
-				t.Fatalf("last exit %+v", last)
-			}
-			metrics := containerStatus(p, "metrics")
-			main := containerStatus(p, "macos")
-			if metrics == nil || !metrics.Ready || metrics.RestartCount != 0 || metrics.State.Running == nil {
-				t.Fatalf("metrics %+v", metrics)
-			}
-			if main == nil || main.RestartCount != 0 || main.State.Running == nil {
-				t.Fatalf("VM container %+v", main)
-			}
-			if e.slots.Used() != 1 || rt.Running() != 1 {
-				t.Fatalf("slots=%d running=%d, backoff must keep the VM slot", e.slots.Used(), rt.Running())
-			}
-			saw = true
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	if !saw {
-		p, _ := e.Get("default", "hy")
-		t.Fatalf("exited sidecar was not CrashLoopBackOff: %+v creates=%d", containerStatus(p, "log"), sc.createsOf("log"))
-	}
-
-	// The kubelet base delay is 10s. The 400ms hold above already elapsed, so
-	// the next start is still several seconds away and must not be immediate.
-	waited := time.Now()
-	deadline = time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		if n := sc.createsOf("log"); n >= 3 {
-			if n != 3 {
-				t.Fatalf("creates=%d, more than one start ran when the backoff elapsed", n)
-			}
-			if time.Since(waited) < 5*time.Second {
-				t.Fatalf("third start after %s, backoff was shorter than the kubelet base", time.Since(waited))
-			}
-			goto doubled
-		}
-		if p, err := e.Get("default", "hy"); err == nil && p.Status.Phase == corev1.PodFailed {
-			t.Fatalf("crash loop failed the pod while backing off: %s", p.Status.Message)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("sidecar was not started after the backoff: creates=%d", sc.createsOf("log"))
-
-doubled:
-	deadline = time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if n := sc.createsOf("log"); n != 3 {
-			t.Fatalf("creates=%d, the delay did not grow after the second restart", n)
-		}
-		p, err := e.Get("default", "hy")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if p.Status.Phase != corev1.PodRunning || podReady(p) || e.slots.Used() != 1 || rt.Running() != 1 {
-			t.Fatalf("phase %s ready %v slots=%d running=%d", p.Status.Phase, podReady(p), e.slots.Used(), rt.Running())
-		}
-		side := containerStatus(p, "log")
-		if side != nil && side.RestartCount == 2 && side.State.Waiting != nil && side.State.Waiting.Reason == "CrashLoopBackOff" {
-			return
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	p, _ := e.Get("default", "hy")
-	t.Fatalf("expected the longer backoff after the delayed restart: %+v", containerStatus(p, "log"))
+	waitVMReaped(t, e, rt, "hy", "uid-hy")
 }
 
 func TestSidecarRestartBackoffMatchesKubelet(t *testing.T) {

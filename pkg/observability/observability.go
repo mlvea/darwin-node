@@ -47,6 +47,9 @@ type Metrics struct {
 	Probes        *prometheus.CounterVec
 	ProbeDuration *prometheus.HistogramVec
 
+	// AdmissionRejections counts CreatePod rejections by reason.
+	AdmissionRejections *prometheus.CounterVec
+
 	mu         sync.Mutex
 	observe    func() (vms, pods float64)
 	fair       *fairnessCollectors
@@ -92,8 +95,12 @@ func NewMetrics() *Metrics {
 			Help:    "Wall time of one probe sample.",
 			Buckets: prometheus.ExponentialBuckets(0.005, 2, 14),
 		}, []string{"probe"}),
+		AdmissionRejections: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "darwin_node_admission_rejections_total",
+			Help: "Pods rejected by CreatePod before a slot is taken or an image is pulled.",
+		}, []string{"reason"}),
 	}
-	r.MustRegister(m.VMs, m.Pods, m.Pulls, m.PullDuration, m.Boots, m.BootDuration, m.Probes, m.ProbeDuration)
+	r.MustRegister(m.VMs, m.Pods, m.Pulls, m.PullDuration, m.Boots, m.BootDuration, m.Probes, m.ProbeDuration, m.AdmissionRejections)
 	m.fair = registerFairness(r)
 	return m
 }
@@ -127,6 +134,18 @@ func (m *Metrics) ObserveBoot(d time.Duration, err error) {
 	}
 	m.BootDuration.Observe(d.Seconds())
 	m.Boots.WithLabelValues(resultLabel(err)).Inc()
+}
+
+// NoteAdmissionRejection counts one CreatePod rejection. reason is the
+// pod status reason. An empty reason is recorded as unknown.
+func (m *Metrics) NoteAdmissionRejection(reason string) {
+	if m == nil || m.AdmissionRejections == nil {
+		return
+	}
+	if reason == "" {
+		reason = "unknown"
+	}
+	m.AdmissionRejections.WithLabelValues(reason).Inc()
 }
 
 // ObserveProbe records one probe sample. kind is startup, readiness,

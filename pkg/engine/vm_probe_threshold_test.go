@@ -252,25 +252,16 @@ func TestVMLivenessHonorsFailureThreshold(t *testing.T) {
 		t.Fatalf("liveness restarted before failureThreshold: starts=%d samples=%d", rt.Starts(), n.Load())
 	}
 	clk.Advance(5 * time.Second)
-	waitSamples(t, clk, &n, 3)
+	p := waitPhase(t, e, "default", "lv", corev1.PodFailed)
+	if n.Load() < 3 {
+		t.Fatalf("samples=%d, failureThreshold did not run", n.Load())
+	}
 	if rt.Starts() != 1 {
-		t.Fatalf("liveness restarted before the 10s backoff: starts=%d samples=%d", rt.Starts(), n.Load())
+		t.Fatalf("liveness started the VM again: starts=%d samples=%d", rt.Starts(), n.Load())
 	}
-	clk.Advance(10 * time.Second)
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if n.Load() >= 3 && rt.Starts() >= 2 {
-			if e.slots.Used() != 1 {
-				t.Fatalf("slots=%d", e.slots.Used())
-			}
-			return
-		}
-		if rt.Starts() >= 2 && n.Load() < 3 {
-			t.Fatalf("liveness restarted before 3 failures: starts=%d samples=%d", rt.Starts(), n.Load())
-		}
-		time.Sleep(5 * time.Millisecond)
+	if e.slots.Used() != 0 {
+		t.Fatalf("slots=%d after %s", e.slots.Used(), p.Status.Message)
 	}
-	t.Fatalf("third liveness failure did not restart: starts=%d samples=%d", rt.Starts(), n.Load())
 }
 
 // One liveness success clears the failure streak. successThreshold other
@@ -311,19 +302,16 @@ func TestVMLivenessSuccessClearsFailureStreak(t *testing.T) {
 		}
 	}
 	clk.Advance(5 * time.Second)
-	waitSamples(t, clk, &n, 6)
+	p := waitPhase(t, e, "default", "lv", corev1.PodFailed)
+	if n.Load() < 6 {
+		t.Fatalf("samples=%d, the cleared streak did not reach failureThreshold", n.Load())
+	}
 	if rt.Starts() != 1 {
-		t.Fatalf("liveness restarted before the 10s backoff: starts=%d samples=%d", rt.Starts(), n.Load())
+		t.Fatalf("liveness started the VM again after the streak: starts=%d samples=%d", rt.Starts(), n.Load())
 	}
-	clk.Advance(10 * time.Second)
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if rt.Starts() >= 2 {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
+	if e.slots.Used() != 0 {
+		t.Fatalf("slots=%d after %s", e.slots.Used(), p.Status.Message)
 	}
-	t.Fatalf("liveness did not restart after a cleared streak reached failureThreshold: starts=%d samples=%d", rt.Starts(), n.Load())
 }
 
 // initialDelaySeconds holds the first VM readiness sample. The container is
@@ -392,7 +380,7 @@ func TestVMReadinessInitialDelay(t *testing.T) {
 // inside that budget is a failure, and failureThreshold 1 restarts the VM.
 func TestVMLivenessTimeoutCountsAsFailure(t *testing.T) {
 	var n atomic.Int32
-	e, rt, clk := clockedVM(t, func(ctx context.Context, req guest.ExecReq, _ io.Reader, _, _ io.Writer) (int, error) {
+	e, rt, _ := clockedVM(t, func(ctx context.Context, req guest.ExecReq, _ io.Reader, _, _ io.Writer) (int, error) {
 		if len(req.Argv) > 0 && req.Argv[0] == "live" {
 			n.Add(1)
 			<-ctx.Done()
@@ -408,26 +396,8 @@ func TestVMLivenessTimeoutCountsAsFailure(t *testing.T) {
 	if err := e.Create(context.Background(), pod, Credentials{}); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(4 * time.Second)
-	for time.Now().Before(deadline) {
-		if n.Load() >= 1 && clk.armed() && rt.Starts() == 1 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	p := waitPhase(t, e, "default", "lv", corev1.PodFailed)
+	if n.Load() < 1 || rt.Starts() != 1 || e.slots.Used() != 0 {
+		t.Fatalf("samples=%d starts=%d slots=%d message=%q", n.Load(), rt.Starts(), e.slots.Used(), p.Status.Message)
 	}
-	if n.Load() < 1 || !clk.armed() || rt.Starts() != 1 {
-		t.Fatalf("liveness timeout did not arm backoff: samples=%d starts=%d armed=%v", n.Load(), rt.Starts(), clk.armed())
-	}
-	clk.Advance(10 * time.Second)
-	deadline = time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if rt.Starts() >= 2 {
-			if e.slots.Used() != 1 {
-				t.Fatalf("slots=%d", e.slots.Used())
-			}
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("liveness timeout did not count as a failure: samples=%d starts=%d", n.Load(), rt.Starts())
 }

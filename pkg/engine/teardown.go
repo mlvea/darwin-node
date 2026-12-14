@@ -282,6 +282,7 @@ type drainVictim struct {
 // still running does not replace the store.
 func (e *Engine) Drain(ctx context.Context) error {
 	e.draining.Store(true)
+	e.stampHostShutdown()
 	e.mu.RLock()
 	victims := make([]drainVictim, 0, len(e.pods))
 	for _, rec := range e.pods {

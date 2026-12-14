@@ -295,22 +295,16 @@ func TestLivenessRestartKeepsThePodRunning(t *testing.T) {
 	if err := e.Create(context.Background(), pod, Credentials{}); err != nil {
 		t.Fatal(err)
 	}
-	_ = waitPhase(t, e, "default", "lv", corev1.PodRunning)
-	deadline := time.Now().Add(20 * time.Second)
-	for time.Now().Before(deadline) && rt.Starts() < 2 {
-		time.Sleep(20 * time.Millisecond)
+	p := waitPhase(t, e, "default", "lv", corev1.PodFailed)
+	if rt.Starts() != 1 {
+		t.Fatalf("liveness started the VM again: starts=%d", rt.Starts())
 	}
-	if rt.Starts() < 2 {
-		t.Fatalf("expected VM restart, starts=%d", rt.Starts())
+	if !strings.Contains(p.Status.Message, "liveness probe failed") {
+		t.Fatalf("message %q", p.Status.Message)
 	}
-	p, err := e.Get("default", "lv")
-	if err != nil {
-		t.Fatal(err)
+	if slots.Used() != 0 {
+		t.Fatalf("slots=%d, a failed liveness probe kept the VM", slots.Used())
 	}
-	if p.Status.Phase != corev1.PodRunning {
-		t.Fatalf("liveness restart ended the pod: phase %s %s", p.Status.Phase, p.Status.Message)
-	}
-	_ = e.Delete(context.Background(), "default", "lv", 0)
 }
 
 func TestFirstReadinessProbeNotDelayed(t *testing.T) {

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"io"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -250,73 +251,17 @@ func TestLivenessRestartResetsStartedUntilStartupPasses(t *testing.T) {
 		t.Fatalf("startup did not pass: %+v boots=%d", containerStatus(p, "macos"), boots.Load())
 	}
 
-	bootsAtRestart := boots.Load()
-	passBoot.Store(false)
 	kill.Store(true)
-
-	deadline = time.Now().Add(20 * time.Second)
-	sawReset := false
-	for time.Now().Before(deadline) {
-		p, err := e.Get("default", "boot")
-		if err != nil {
-			time.Sleep(15 * time.Millisecond)
-			continue
-		}
-		if p.Status.Phase == corev1.PodFailed {
-			t.Fatalf("liveness restart failed the pod before startup could be observed: %s starts=%d", p.Status.Message, rt.Starts())
-		}
-		main := containerStatus(p, "macos")
-		if main == nil || main.RestartCount < 1 || main.State.Running == nil {
-			time.Sleep(15 * time.Millisecond)
-			continue
-		}
-		if statusStarted(main) {
-			t.Fatalf("liveness restart left Started true before the startup probe passed again: %+v boots=%d", main, boots.Load())
-		}
-		if boots.Load() <= bootsAtRestart {
-			time.Sleep(15 * time.Millisecond)
-			continue
-		}
-		sawReset = true
-		break
+	p := waitPhase(t, e, "default", "boot", corev1.PodFailed)
+	if rt.Starts() != 1 {
+		t.Fatalf("starts=%d, liveness started the VM again", rt.Starts())
 	}
-	if !sawReset {
-		p, _ := e.Get("default", "boot")
-		main := containerStatus(p, "macos")
-		t.Fatalf("startup probe did not run again after the liveness restart: %+v boots=%d atRestart=%d starts=%d", main, boots.Load(), bootsAtRestart, rt.Starts())
+	if !strings.Contains(p.Status.Message, "liveness probe failed") {
+		t.Fatalf("message %q", p.Status.Message)
 	}
-	if e.slots.Used() != 1 || rt.Running() != 1 || rt.Starts() < 2 {
-		t.Fatalf("slots=%d running=%d starts=%d, liveness restart changed the slot", e.slots.Used(), rt.Running(), rt.Starts())
+	if e.slots.Used() != 0 {
+		t.Fatalf("slots=%d", e.slots.Used())
 	}
-
-	passBoot.Store(true)
-	kill.Store(false)
-	deadline = time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		p, err := e.Get("default", "boot")
-		if err != nil {
-			time.Sleep(15 * time.Millisecond)
-			continue
-		}
-		if p.Status.Phase == corev1.PodFailed {
-			t.Fatalf("pod failed after startup passed again: %s", p.Status.Message)
-		}
-		main := containerStatus(p, "macos")
-		if main == nil || !statusStarted(main) || main.State.Running == nil || main.RestartCount < 1 {
-			time.Sleep(15 * time.Millisecond)
-			continue
-		}
-		if !main.Ready || !podReady(p) {
-			time.Sleep(15 * time.Millisecond)
-			continue
-		}
-		if e.slots.Used() != 1 || rt.Running() != 1 {
-			t.Fatalf("slots=%d running=%d", e.slots.Used(), rt.Running())
-		}
-		return
-	}
-	p, _ := e.Get("default", "boot")
-	t.Fatalf("startup passed again but the container did not become started and ready: %+v ready=%v", containerStatus(p, "macos"), podReady(p))
 }
 
 func TestTerminatedSidecarStaysStarted(t *testing.T) {

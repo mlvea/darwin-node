@@ -55,7 +55,7 @@ func TestCreatePodRejectedWhileNodeNotReadyThenAdmitted(t *testing.T) {
 
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "macos", Namespace: "default", UID: k8stypes.UID("u-notready")},
-		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "macos", Image: "local/macos:test"}}},
+		Spec:       corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, Containers: []corev1.Container{{Name: "macos", Image: "local/macos:test"}}},
 	}
 	err = p.CreatePod(context.Background(), pod)
 	if err == nil || !strings.Contains(err.Error(), "not ready") {

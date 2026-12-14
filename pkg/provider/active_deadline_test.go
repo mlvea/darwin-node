@@ -117,6 +117,6 @@ func deadlineProvider(t *testing.T) (*Provider, *admitLog) {
 func deadlinePod(name, uid string) *corev1.Pod {
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", UID: k8stypes.UID(uid)},
-		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "macos", Image: "local/macos:test"}}},
+		Spec:       corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, Containers: []corev1.Container{{Name: "macos", Image: "local/macos:test"}}},
 	}
 }

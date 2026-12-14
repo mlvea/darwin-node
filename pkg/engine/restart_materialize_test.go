@@ -67,13 +67,6 @@ func copySecretCreds() Credentials {
 	}}
 }
 
-func deadExec(ctx context.Context, req guest.ExecReq, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
-	if len(req.Argv) > 0 && req.Argv[0] == "dead" {
-		return 1, nil
-	}
-	return 0, nil
-}
-
 func TestRestartVMMaterializeNotOKFailsPod(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -86,7 +79,6 @@ func TestRestartVMMaterializeNotOKFailsPod(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			rt := fake.New()
-			rt.ExecFn = deadExec
 			var calls int
 			var mu sync.Mutex
 			rt.MaterializeFn = func(req guest.MaterializeReq) guest.MaterializeRes {
@@ -103,9 +95,23 @@ func TestRestartVMMaterializeNotOKFailsPod(t *testing.T) {
 				}
 				return guest.MaterializeRes{OK: false, Message: tc.message}
 			}
+			rt.ExecFn = func(context.Context, guest.ExecReq, io.Reader, io.Writer, io.Writer) (int, error) {
+				return 0, nil
+			}
 			e := restartMatEngine(t, rt)
-			if err := e.Create(context.Background(), podWithCopyVolume("rs", "uid-rs"), copySecretCreds()); err != nil {
+			pod := podWithCopyVolume("rs", "uid-rs")
+			pod.Spec.Containers[0].LivenessProbe = nil
+			if err := e.Create(context.Background(), pod, copySecretCreds()); err != nil {
 				t.Fatal(err)
+			}
+			waitPhase(t, e, "default", "rs", corev1.PodRunning)
+			e.mu.RLock()
+			rec := e.pods["default/rs"]
+			e.mu.RUnlock()
+			if err := e.restartVM(context.Background(), rec); err != nil {
+				e.fail(rec, err)
+			} else {
+				t.Fatal("second materialize succeeded")
 			}
 			p := waitPhase(t, e, "default", "rs", corev1.PodFailed)
 			if rt.Starts() != 2 {
@@ -132,12 +138,25 @@ func TestRestartVMMaterializeNotOKFailsPod(t *testing.T) {
 
 func TestRestartVMMaterializeRPCErrorFailsPod(t *testing.T) {
 	inner := fake.New()
-	inner.ExecFn = deadExec
 	closed := make(chan struct{})
 	rt := &restartDialRuntime{Runtime: inner, closed: closed}
+	inner.ExecFn = func(context.Context, guest.ExecReq, io.Reader, io.Writer, io.Writer) (int, error) {
+		return 0, nil
+	}
 	e := restartMatEngine(t, rt)
-	if err := e.Create(context.Background(), podWithCopyVolume("rpc", "uid-rpc"), copySecretCreds()); err != nil {
+	pod := podWithCopyVolume("rpc", "uid-rpc")
+	pod.Spec.Containers[0].LivenessProbe = nil
+	if err := e.Create(context.Background(), pod, copySecretCreds()); err != nil {
 		t.Fatal(err)
+	}
+	waitPhase(t, e, "default", "rpc", corev1.PodRunning)
+	e.mu.RLock()
+	rec := e.pods["default/rpc"]
+	e.mu.RUnlock()
+	if err := e.restartVM(context.Background(), rec); err != nil {
+		e.fail(rec, err)
+	} else {
+		t.Fatal("restart materialize succeeded")
 	}
 	p := waitPhase(t, e, "default", "rpc", corev1.PodFailed)
 	if inner.Starts() != 2 {

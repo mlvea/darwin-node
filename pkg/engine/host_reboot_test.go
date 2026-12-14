@@ -245,6 +245,12 @@ func TestHostRebootFailsNeverPodsWithoutDial(t *testing.T) {
 	pa := waitFailedReason(t, e, "a", ReasonHostRebooted)
 	pb := waitFailedReason(t, e, "b", ReasonHostRebooted)
 	for _, p := range []*corev1.Pod{pa, pb} {
+		c, ok := disruptionCond(p)
+		if !ok || c.Status != corev1.ConditionTrue || c.Reason != ReasonDisruptionHostRebooted {
+			t.Fatalf("%s disruption %+v", p.Name, c)
+		}
+	}
+	for _, p := range []*corev1.Pod{pa, pb} {
 		cs := containerStatus(p, "macos")
 		if cs == nil || cs.RestartCount != 1 || cs.State.Terminated == nil || cs.State.Terminated.ExitCode == 0 {
 			t.Fatalf("container %+v", cs)

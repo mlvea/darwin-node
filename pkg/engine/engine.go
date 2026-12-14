@@ -164,28 +164,27 @@ type podRecord struct {
 	sidecarLastExit map[string]*corev1.ContainerStateTerminated
 	sidecarStart    map[string]*sidecarStartState
 	sidecarWait     map[string]sidecarWait
-	sidecarExitAt   map[string]sidecarExitMark
 	initStatuses    []corev1.ContainerStatus
 	warmDir         string // set when the VM was adopted from the warm pool
 	warmDisk        string // cache/pods/<warm-slot> overlay; not the pod uid dir
-	// liveBackoff is the next liveness restart delay. liveBackoffAt is when
-	// the last liveness restart happened. Ten minutes of healthy running
-	// resets the delay to 10s.
-	liveBackoff     time.Duration
-	liveBackoffAt   time.Time
-	consoleLn       net.Listener // per-VM unix socket for break-glass console
-	consoleSock     string
-	consoleHub      *consoleHub
-	startDone       sync.WaitGroup // closed when the async start goroutine returns
-	watchDone       sync.WaitGroup // closed when the probe and restart watch returns
-	emptyDirs       []volume.EmptyDirLimit
-	volRoot         string
-	tokens          []volume.ProjectedToken
-	refreshAt       time.Time
-	tokensNeedCopy  bool
-	hostPortBind    string // address reserved at admission; empty means every interface
-	hostPortBindSet bool
-	hostPortOn      bool // proxy is bound; later IP updates retarget it
+	// disruptionReason is set on infrastructure failure so a Job
+	// podFailurePolicy can match DisruptionTarget. Empty means the
+	// condition is absent. A later successful start clears it.
+	disruptionReason  string
+	disruptionMessage string
+	consoleLn         net.Listener // per-VM unix socket for break-glass console
+	consoleSock       string
+	consoleHub        *consoleHub
+	startDone         sync.WaitGroup // closed when the async start goroutine returns
+	watchDone         sync.WaitGroup // closed when the probe and restart watch returns
+	emptyDirs         []volume.EmptyDirLimit
+	volRoot           string
+	tokens            []volume.ProjectedToken
+	refreshAt         time.Time
+	tokensNeedCopy    bool
+	hostPortBind      string // address reserved at admission; empty means every interface
+	hostPortBindSet   bool
+	hostPortOn        bool // proxy is bound; later IP updates retarget it
 }
 
 // New constructs an engine.

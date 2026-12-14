@@ -100,6 +100,9 @@ func reqs(cpu, mem, slot string) corev1.ResourceRequirements {
 }
 
 func testPod(name string, spec corev1.PodSpec) *corev1.Pod {
+	if spec.RestartPolicy == "" {
+		spec.RestartPolicy = corev1.RestartPolicyNever
+	}
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", UID: k8stypes.UID("uid-" + name)},
 		Spec:       spec,
@@ -234,9 +237,8 @@ func TestAdmissionRejectsOverVMBudget(t *testing.T) {
 
 func TestAdmissionOnePodOneSlotWithInitAndSidecar(t *testing.T) {
 	env := newAdmitEnv(t, sidecar.NewMemory())
-	// Two regular inits must not be summed: max(3, 4) is 4, and the app is 1,
-	// so the pod fits in 6 allocatable CPUs. Summing the inits would not.
-	// Each container requests a slot; the pod still consumes one.
+	// Init containers and extra containers used to share the one VM via
+	// host Docker. They are rejected before a slot is taken.
 	pod := testPod("hybrid", corev1.PodSpec{
 		InitContainers: []corev1.Container{
 			{Name: "a", Image: "busybox:1.36", Resources: reqs("3", "1Gi", "1")},
@@ -247,29 +249,7 @@ func TestAdmissionOnePodOneSlotWithInitAndSidecar(t *testing.T) {
 			{Name: "log", Image: "busybox:1.36", Resources: reqs("100m", "256Mi", "1")},
 		},
 	})
-	if err := env.p.CreatePod(context.Background(), pod); err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	var st *corev1.PodStatus
-	for time.Now().Before(deadline) {
-		got, err := env.p.GetPodStatus(context.Background(), "default", "hybrid")
-		if err == nil && got.Phase == corev1.PodRunning {
-			st = got
-			break
-		}
-		st = got
-		time.Sleep(20 * time.Millisecond)
-	}
-	if st == nil || st.Phase != corev1.PodRunning {
-		t.Fatalf("phase %v, want Running", st)
-	}
-	if env.slots.Used() != 1 {
-		t.Fatalf("slots used %d, want exactly 1 for a multi-container pod", env.slots.Used())
-	}
-	if env.rt.Starts() != 1 {
-		t.Fatalf("runtime starts %d, want 1 VM", env.rt.Starts())
-	}
+	assertRejected(t, env, pod, ReasonSidecarUnsupported)
 }
 
 func TestAdmissionDeleteAllowsACorrectedPod(t *testing.T) {

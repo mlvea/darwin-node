@@ -89,6 +89,7 @@ func run(ctx context.Context, cfg dnconfig.Config, standalone bool, gate *shutdo
 	defer eng.Close()
 	inv := node.Inventory{Host: host, Cfg: cfg, Slots: slots}
 	p := provider.New(cfg, eng, inv, event.Slog{})
+	p.SetAdmissionMetrics(metrics)
 	metrics.Observe(func() (float64, float64) { return float64(slots.Used()), float64(len(eng.List())) })
 	image.SetPullObserver(func(d time.Duration, err error) { metrics.ObservePull(d, err) })
 	image.SetCacheObserver(metrics.ObserveCacheLookup)

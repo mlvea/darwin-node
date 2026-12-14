@@ -41,9 +41,8 @@ var allowedProjections = map[string]struct{}{
 }
 
 // decidePodProfile rejects pod fields and volumes a macOS VM pod cannot
-// run. Nil means the profile is supported. restartPolicy is not inspected:
-// Never, OnFailure, and Always are all admitted. Always restarts the guest
-// process inside the one VM.
+// run. Nil means the profile is supported. restartPolicy and owners are
+// decided by decideRunContract, after this profile and the one-VM budget.
 func decidePodProfile(pod *corev1.Pod) *admissionError {
 	if pod == nil {
 		return nil

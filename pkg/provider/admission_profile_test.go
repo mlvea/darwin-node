@@ -233,6 +233,7 @@ func TestPodProfileDoesNotLoosenHostPathAllowlist(t *testing.T) {
 	pod := withVolume(profilePod("host-root"), "hp", corev1.VolumeSource{
 		HostPath: &corev1.HostPathVolumeSource{Path: "/"},
 	})
+	pod.Spec.RestartPolicy = corev1.RestartPolicyNever
 	if err := decidePodProfile(pod); err != nil {
 		t.Fatalf("hostPath is a supported volume type; the allowlist stays in the engine: %v", err)
 	}

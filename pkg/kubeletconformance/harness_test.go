@@ -217,7 +217,10 @@ func (h *harness) create(pod *corev1.Pod) {
 	h.mu.Lock()
 	h.names = append(h.names, pod.Namespace+"/"+pod.Name)
 	h.mu.Unlock()
-	if err := h.p.CreatePod(context.Background(), pod); err != nil {
+	// The suite exercises the engine's pod lifecycle. Provider admission
+	// rejects anything that is not a run-to-completion job, and that
+	// contract is tested in pkg/provider.
+	if err := h.e.Create(context.Background(), pod, engine.Credentials{}); err != nil {
 		h.t.Fatal(err)
 	}
 }
@@ -472,18 +475,6 @@ func containerStarted(p *corev1.Pod) bool {
 		return false
 	}
 	return *p.Status.ContainerStatuses[0].Started
-}
-
-func findContainer(p *corev1.Pod, name string) *corev1.ContainerStatus {
-	if p == nil {
-		return nil
-	}
-	for i := range p.Status.ContainerStatuses {
-		if p.Status.ContainerStatuses[i].Name == name {
-			return &p.Status.ContainerStatuses[i]
-		}
-	}
-	return nil
 }
 
 func terminatedState(p *corev1.Pod) *corev1.ContainerStateTerminated {

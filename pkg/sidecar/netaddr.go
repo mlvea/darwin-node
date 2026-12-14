@@ -3,8 +3,6 @@ package sidecar
 import (
 	"net"
 	"strings"
-
-	"github.com/docker/docker/api/types"
 )
 
 // RoutableIP is an address a sidecar probe may dial.
@@ -21,26 +19,4 @@ func RoutableIP(s string) (string, bool) {
 		return v4.String(), true
 	}
 	return ip.String(), true
-}
-
-func containerIP(settings *types.NetworkSettings, prefer string) string {
-	if settings == nil {
-		return ""
-	}
-	if prefer != "" {
-		if ep := settings.Networks[prefer]; ep != nil {
-			if ip, ok := RoutableIP(ep.IPAddress); ok {
-				return ip
-			}
-		}
-	}
-	for name, ep := range settings.Networks {
-		if ep == nil || name == "host" {
-			continue
-		}
-		if ip, ok := RoutableIP(ep.IPAddress); ok {
-			return ip
-		}
-	}
-	return ""
 }

@@ -33,6 +33,7 @@ func projectedPod(uid string) *corev1.Pod {
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "macos", Namespace: "default", UID: k8stypes.UID(uid)},
 		Spec: corev1.PodSpec{
+			RestartPolicy:      corev1.RestartPolicyNever,
 			ServiceAccountName: "builder",
 			Volumes: []corev1.Volume{{
 				Name: "proj",

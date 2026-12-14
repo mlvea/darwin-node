@@ -12,11 +12,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-// A guest Exit of 0 is the workload finishing. RestartPolicy Never and
-// OnFailure must publish Succeeded so a Job counts the run. Always (and an
-// empty policy, which Kubernetes treats as Always) starts the VM again and
-// leaves the pod Running. A non-zero code follows the same policy: Never
-// stays Failed with that code, and OnFailure and Always restart.
+// A guest Exit of 0 finishes the pod as Succeeded. A non-zero code fails
+// it. The VM is not started again for any restart policy.
 func TestWorkloadExitFollowsRestartPolicy(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -28,11 +25,11 @@ func TestWorkloadExitFollowsRestartPolicy(t *testing.T) {
 	}{
 		{name: "never-zero", policy: corev1.RestartPolicyNever, code: 0, reason: "Completed", succeed: true},
 		{name: "on-failure-zero", policy: corev1.RestartPolicyOnFailure, code: 0, reason: "Completed", succeed: true},
-		{name: "always-zero", policy: corev1.RestartPolicyAlways, code: 0, reason: "Completed", restart: true},
-		{name: "empty-zero", policy: "", code: 0, reason: "Completed", restart: true},
+		{name: "always-zero", policy: corev1.RestartPolicyAlways, code: 0, reason: "Completed", succeed: true},
+		{name: "empty-zero", policy: "", code: 0, reason: "Completed", succeed: true},
 		{name: "never-nonzero", policy: corev1.RestartPolicyNever, code: 7, reason: "Error"},
-		{name: "on-failure-nonzero", policy: corev1.RestartPolicyOnFailure, code: 7, reason: "Error", restart: true},
-		{name: "always-nonzero", policy: corev1.RestartPolicyAlways, code: 7, reason: "Error", restart: true},
+		{name: "on-failure-nonzero", policy: corev1.RestartPolicyOnFailure, code: 7, reason: "Error"},
+		{name: "always-nonzero", policy: corev1.RestartPolicyAlways, code: 7, reason: "Error"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

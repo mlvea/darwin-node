@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -213,78 +212,39 @@ func TestNoGuestExitStaysOne(t *testing.T) {
 	if term.ExitCode != 1 || term.Reason != "VMStopped" {
 		t.Fatalf("exit %d reason %q, a VM with no guest report did not stay at 1", term.ExitCode, term.Reason)
 	}
+	c, ok := disruptionCond(p)
+	if !ok || c.Status != corev1.ConditionTrue || c.Reason != ReasonDisruptionVMFailed {
+		t.Fatalf("disruption %+v", c)
+	}
 }
 
-// A liveness restart starts a new container. The previous guest exit does
-// not stay on it, so the next unexpected stop falls back to 1.
+// A liveness failure ends the pod. It does not start a new container, so
+// there is no second boot that could drop a previous guest exit.
 func TestLivenessRestartDropsGuestExit(t *testing.T) {
-	var n atomic.Int32
-	var fail atomic.Bool
-	e, rt, clk := clockedVM(t, func(_ context.Context, req guest.ExecReq, _ io.Reader, _, _ io.Writer) (int, error) {
+	rt := fake.New()
+	rt.ExecFn = func(_ context.Context, req guest.ExecReq, _ io.Reader, _, _ io.Writer) (int, error) {
 		if len(req.Argv) > 0 && req.Argv[0] == "live" {
-			n.Add(1)
-			if fail.Load() {
-				return 1, nil
-			}
+			return 1, nil
 		}
 		return 0, nil
-	})
-	pod := vmProbePod("lv", "uid-guest-exit-restart")
-	pod.Spec.Containers[0].LivenessProbe = execProbe("live", 5, 1, 1, 1)
+	}
+	e := sidecarEngine(t, rt, sidecar.None{})
+	pod := samplePod("lv", "uid-guest-exit-restart")
+	pod.Spec.RestartPolicy = corev1.RestartPolicyAlways
+	pod.Spec.Containers[0].LivenessProbe = &corev1.Probe{
+		ProbeHandler:     corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"live"}}},
+		PeriodSeconds:    1,
+		TimeoutSeconds:   1,
+		FailureThreshold: 1,
+	}
 	if err := e.Create(context.Background(), pod, Credentials{}); err != nil {
 		t.Fatal(err)
 	}
-	waitSamples(t, clk, &n, 1)
-	code := int32(137)
-	rt.ReportExit(guest.ExitReport{ExitCode: &code, Reason: "OOMKilled"})
-	waitGuestExit(t, e, "default/lv", 137)
-	fail.Store(true)
-	clk.Advance(5 * time.Second)
-	if !clk.WaitArmed(2 * time.Second) {
-		t.Fatal("liveness failure did not arm the restart backoff")
-	}
-	if rt.Starts() != 1 {
-		t.Fatalf("liveness restarted before the 10s backoff: starts=%d", rt.Starts())
-	}
-	clk.Advance(10 * time.Second)
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		e.mu.RLock()
-		rec := e.pods["default/lv"]
-		e.mu.RUnlock()
-		var kept *int32
-		if rec != nil {
-			rec.mu.Lock()
-			kept = rec.guestExit
-			rec.mu.Unlock()
-		}
-		if rt.Starts() >= 2 && clk.armed() && kept == nil {
-			break
-		}
-		if rt.Starts() >= 2 && clk.armed() && kept != nil {
-			t.Fatalf("liveness restart kept guest exit %d", *kept)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if rt.Starts() < 2 {
-		t.Fatalf("liveness did not restart: starts=%d samples=%d", rt.Starts(), n.Load())
-	}
-	e.mu.RLock()
-	rec := e.pods["default/lv"]
-	e.mu.RUnlock()
-	rec.mu.Lock()
-	kept := rec.guestExit
-	rec.mu.Unlock()
-	if kept != nil {
-		t.Fatalf("liveness restart kept guest exit %d", *kept)
-	}
-	if err := podMachine(t, e, "default/lv").Stop(context.Background(), 0); err != nil {
-		t.Fatal(err)
-	}
-	clk.Advance(time.Second)
 	p := waitPhase(t, e, "default", "lv", corev1.PodFailed)
-	term := terminated(t, p)
-	if term.ExitCode != 1 || term.Reason != "VMStopped" {
-		t.Fatalf("exit %d reason %q after restart, previous guest code was kept", term.ExitCode, term.Reason)
+	if rt.Starts() != 1 {
+		t.Fatalf("starts=%d, liveness started the VM again", rt.Starts())
+	}
+	if !strings.Contains(p.Status.Message, "liveness probe failed") {
+		t.Fatalf("message %q", p.Status.Message)
 	}
 }

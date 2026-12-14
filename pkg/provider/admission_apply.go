@@ -27,12 +27,16 @@ func (p *Provider) admit(ctx context.Context, pod *corev1.Pod) error {
 		err = decideAdmission(pod, p.oneVMBudget())
 	}
 	if err == nil {
+		err = decideRunContract(pod)
+	}
+	if err == nil {
 		if p.rejected != nil {
 			p.rejected.forget(pod.Namespace, pod.Name)
 		}
 		p.noteActiveDeadline(ctx, pod)
 		return nil
 	}
+	p.noteAdmissionRejection(err.Reason)
 	if p.rejected != nil {
 		p.rejected.remember(pod, err)
 	}
